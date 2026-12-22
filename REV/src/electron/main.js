@@ -323,6 +323,7 @@ async function createMainWindow() {
     height: 920,
     minWidth: 960,
     minHeight: 620,
+    show: false,
     title: 'REV 2 — AI & RE Browser',
     backgroundColor: '#14161a',
     webPreferences: {
@@ -448,39 +449,167 @@ async function createMainWindow() {
   global.__REV_YOUTUBE_ACCOUNTS__ = youtubeAccountManager;
   global.__REV_EMBEDDED_MCP__ = embeddedMcpServer;
 
-  // Auto-check GitHub for newer releases shortly after startup (only notifies if a newer version exists)
-  setTimeout(async () => {
-    try {
-      const info = await checkForUpdates();
-      if (info?.ok && info.updateAvailable && info.installerUrl && mainWindow && !mainWindow.isDestroyed()) {
-        const { response } = await dialog.showMessageBox(mainWindow, {
-          type: 'info',
-          title: 'Có bản cập nhật REV 2 mới',
-          message: `Đã có phiên bản mới: v${info.latestVersion} (${info.installerSizeMB || '?'} MB)`,
-          detail: `Phiên bản hiện tại: v${info.currentVersion}\n\n${info.notes || 'Bấm "Tải & Cài ngay" để tự tải và mở bộ cài mới.'}`,
-          buttons: ['Tải & Cài ngay', 'Để sau'],
-          defaultId: 0,
-          cancelId: 1,
-        });
-        if (response === 0) {
-          try {
-            await downloadAndLaunchUpdate(info.installerUrl, info.installerName, {
-              onProgress: (p) => {
-                if (!mainWindow || mainWindow.isDestroyed()) return;
-                if (p.done || p.error) mainWindow.setProgressBar(-1);
-                else if (p.totalBytes > 0) mainWindow.setProgressBar(Math.max(0.02, p.percent / 100));
-                else mainWindow.setProgressBar(2, { mode: 'indeterminate' });
-              },
-            });
-          } finally {
-            if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setProgressBar(-1);
+  async function showMandatoryUpdateWindow(info) {
+    return await new Promise((resolve) => {
+      const updateWin = new BrowserWindow({
+        width: 480,
+        height: 360,
+        resizable: false,
+        minimizable: false,
+        maximizable: false,
+        title: 'Bắt buộc cập nhật REV 2',
+        backgroundColor: '#14161a',
+        autoHideMenuBar: true,
+        webPreferences: {
+          contextIsolation: false,
+          nodeIntegration: true,
+        },
+      });
+
+      const notesHtml = String(info.notes || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/\n/g, '<br>');
+
+      const html = `<!doctype html>
+<html>
+<head><meta charset="utf-8"><style>
+  * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
+  body { margin: 0; padding: 24px; background: #14161a; color: #f4f4f5; display: flex; flex-direction: column; height: 100vh; justify-content: space-between; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 600; background: rgba(37,99,235,0.18); color: #60a5fa; border: 1px solid rgba(59,130,246,0.35); width: fit-content; }
+  h2 { margin: 10px 0 6px; font-size: 18px; font-weight: 600; }
+  .sub { font-size: 12.5px; color: #a1a1aa; margin-bottom: 12px; }
+  .notes { flex: 1; overflow-y: auto; background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 10px 12px; font-size: 12px; color: #d4d4d8; line-height: 1.5; margin-bottom: 14px; }
+  .prog-wrap { display: none; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+  .prog-row { display: flex; justify-content: space-between; font-size: 12px; color: #d4d4d8; }
+  .track { width: 100%; height: 8px; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden; }
+  .fill { width: 0%; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #3b82f6, #10b981); transition: width 0.2s ease; }
+  .err { display: none; color: #f87171; font-size: 12px; margin-bottom: 10px; }
+  .actions { display: flex; justify-content: flex-end; gap: 8px; }
+  button { height: 34px; padding: 0 16px; border-radius: 8px; font-size: 12.5px; font-weight: 600; cursor: pointer; border: none; transition: all 0.15s ease; }
+  .btn-quit { background: rgba(255,255,255,0.08); color: #e4e4e7; border: 1px solid rgba(255,255,255,0.12); }
+  .btn-quit:hover:not(:disabled) { background: rgba(255,255,255,0.15); }
+  .btn-up { background: linear-gradient(135deg, #2563eb, #10b981); color: #fff; box-shadow: 0 2px 10px rgba(37,99,235,0.35); }
+  .btn-up:hover:not(:disabled) { filter: brightness(1.08); }
+  button:disabled { opacity: 0.55; cursor: not-allowed; }
+</style></head>
+<body>
+  <div>
+    <div class="badge">Bắt buộc cập nhật</div>
+    <h2>Đã có REV 2 phiên bản v${info.latestVersion}</h2>
+    <div class="sub">Phiên bản hiện tại: v${info.currentVersion} &middot; Bộ cài: ${info.installerSizeMB || '?'} MB</div>
+  </div>
+  <div class="notes">${notesHtml || 'Vui lòng cập nhật lên phiên bản mới nhất để tiếp tục sử dụng.'}</div>
+  <div class="prog-wrap" id="progWrap">
+    <div class="prog-row"><span id="progTxt">Đang kết nối GitHub...</span><span id="progPct" style="color:#4ade80;font-weight:600;">0%</span></div>
+    <div class="track"><div class="fill" id="progFill"></div></div>
+  </div>
+  <div class="err" id="errBox"></div>
+  <div class="actions">
+    <button class="btn-quit" id="btnQuit">Thoát</button>
+    <button class="btn-up" id="btnUp">Cập nhật &amp; Cài ngay</button>
+  </div>
+  <script>
+    const { ipcRenderer } = require('electron');
+    const btnUp = document.getElementById('btnUp');
+    const btnQuit = document.getElementById('btnQuit');
+    const progWrap = document.getElementById('progWrap');
+    const progTxt = document.getElementById('progTxt');
+    const progPct = document.getElementById('progPct');
+    const progFill = document.getElementById('progFill');
+    const errBox = document.getElementById('errBox');
+    btnQuit.onclick = () => ipcRenderer.send('rev:mandatory-quit');
+    btnUp.onclick = () => {
+      btnUp.disabled = true;
+      btnUp.textContent = 'Đang tải...';
+      errBox.style.display = 'none';
+      progWrap.style.display = 'flex';
+      ipcRenderer.send('rev:mandatory-start');
+    };
+    ipcRenderer.on('rev:mandatory-progress', (_e, p) => {
+      const pct = Number(p.percent || 0);
+      progFill.style.width = pct + '%';
+      progPct.textContent = pct + '%';
+      progTxt.textContent = p.totalMB > 0
+        ? 'Đang tải: ' + p.downloadedMB + ' / ' + p.totalMB + ' MB (' + p.speedMBps + ' MB/s)'
+        : 'Đang tải: ' + (p.downloadedMB || 0) + ' MB...';
+      if (p.done) {
+        progTxt.textContent = 'Tải xong! Đang mở trình cài đặt...';
+      }
+    });
+    ipcRenderer.on('rev:mandatory-error', (_e, msg) => {
+      errBox.textContent = msg || 'Lỗi tải bản cập nhật.';
+      errBox.style.display = 'block';
+      btnUp.disabled = false;
+      btnUp.textContent = 'Thử lại';
+    });
+  </script>
+</body>
+</html>`;
+
+      let started = false;
+      const onStart = async () => {
+        if (started) return;
+        started = true;
+        try {
+          await downloadAndLaunchUpdate(info.installerUrl, info.installerName, {
+            onProgress: (p) => {
+              if (!updateWin.isDestroyed()) {
+                updateWin.webContents.send('rev:mandatory-progress', p);
+                if (p.done || p.error) updateWin.setProgressBar(-1);
+                else if (p.totalBytes > 0) updateWin.setProgressBar(Math.max(0.02, p.percent / 100));
+                else updateWin.setProgressBar(2, { mode: 'indeterminate' });
+              }
+            },
+          });
+          setTimeout(() => {
+            app.quit();
+            resolve(false);
+          }, 800);
+        } catch (err) {
+          started = false;
+          if (!updateWin.isDestroyed()) {
+            updateWin.setProgressBar(-1);
+            updateWin.webContents.send('rev:mandatory-error', err?.message || 'Lỗi tải bản cập nhật.');
           }
         }
-      }
-    } catch {
-      /* silent when offline */
+      };
+      const onQuit = () => {
+        app.quit();
+        resolve(false);
+      };
+
+      ipcMain.on('rev:mandatory-start', onStart);
+      ipcMain.on('rev:mandatory-quit', onQuit);
+      updateWin.on('closed', () => {
+        ipcMain.removeListener('rev:mandatory-start', onStart);
+        ipcMain.removeListener('rev:mandatory-quit', onQuit);
+        app.quit();
+        resolve(false);
+      });
+
+      updateWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+    });
+  }
+
+  // Mandatory update check before showing the main window (blocks running outdated versions)
+  let allowMainWindow = true;
+  try {
+    const info = await Promise.race([
+      checkForUpdates(),
+      new Promise((r) => setTimeout(() => r(null), 5000)),
+    ]);
+    if (info?.ok && info.updateAvailable && info.installerUrl) {
+      allowMainWindow = false;
+      await showMandatoryUpdateWindow(info);
     }
-  }, 3000);
+  } catch {
+    /* allow startup if offline */
+  }
+  if (allowMainWindow && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.show();
+  }
 
   // Auto-recheck any recently uploaded videos still marked Pending / Unknown / Processing shortly after startup
   setTimeout(async () => {
