@@ -562,9 +562,9 @@ async function handleIdeConfigRequest(req, res, pathname) {
       if (agentMatch && global.__REV_AGENT_SWARM__) {
         const agentName = agentMatch[1].toLowerCase();
         const swarm = global.__REV_AGENT_SWARM__;
-        const subAgentTask = /@rev\s+agent\s+ide\b/i.test(prompt)
+        const subAgentTask = /@rev\s*(?:unified|agent\s+ide)\b/i.test(prompt)
           ? prompt
-          : `@Rev Agent Ide ${prompt}`;
+          : `@Rev Unified ${prompt}`;
         await swarm.spawn({ name: agentName, role: agentName });
         await swarm.assign({ name: agentName, task: subAgentTask, newChat: Boolean(body.new_chat) });
         const deadline = Date.now() + timeoutMs;

@@ -11,15 +11,15 @@ const { workspace } = require('../platform/workspace');
 const roleLibrary = require('./agent-role-library');
 
 const GEMINI_APP_URL = 'https://gemini.google.com/devmode';
-const REV_AGENT_IDE_MENTION = '@Rev Agent Ide';
-const REV_AGENT_IDE_RE = /@rev\s+agent\s+ide\b/i;
+const REV_AGENT_IDE_MENTION = '@Rev Unified';
+const REV_AGENT_IDE_RE = /@rev\s*(?:unified|agent\s+ide)\b/i;
 const MASTER_AGENT_PREFIX = 'Role: Master Agent\n[Master Agent]';
 const MASTER_AGENT_RE = /(\[master\s*agent\]|role:\s*master\s*agent|\[agent\s*tổng\]|role:\s*agent\s*tổng)/i;
-const MASTER_MENTION_TEXT = '@Rev Agent Ide';
-const MASTER_MENTION_RE = /@\s*rev\s+agent\s+ide\b/i;
+const MASTER_MENTION_TEXT = '@Rev Unified';
+const MASTER_MENTION_RE = /@\s*rev\s*(?:unified|agent\s+ide)\b/i;
 
 const AUTO_PREFIX_RE_SOURCE =
-  '^(?:role:\\s*(?:master\\s*agent|agent\\s*tổng)\\s*)?(?:\\[(?:master\\s*agent|agent\\s*tổng)\\]\\s*)?(?:(?:yêu\\s*cầu\\s*sử\\s*dụng\\s*subagent\\s*để\\s*làm\\s*việc|chế\\s*độ\\s*tự\\s*làm)[^\\n@]*|\\[\\s*(?:giao\\s*việc\\s*cho\\s*subagent|tự\\s*làm)\\s*\\])?\\s*(?:(?:@[\\s\\u200b-\\u200d]*)?rev[\\s\\u200b-\\u200d]+agent[\\s\\u200b-\\u200d]+ide\\b[\\s\\u200b-\\u200d]*)*$';
+  '^(?:role:\\s*(?:master\\s*agent|agent\\s*tổng)\\s*)?(?:\\[(?:master\\s*agent|agent\\s*tổng)\\]\\s*)?(?:(?:yêu\\s*cầu\\s*sử\\s*dụng\\s*subagent\\s*để\\s*làm\\s*việc|chế\\s*độ\\s*tự\\s*làm)[^\\n@]*|\\[\\s*(?:giao\\s*việc\\s*cho\\s*subagent|tự\\s*làm)\\s*\\])?\\s*(?:(?:@[\\s\\u200b-\\u200d]*)?rev[\\s\\u200b-\\u200d]+(?:unified|agent[\\s\\u200b-\\u200d]+ide)\\b[\\s\\u200b-\\u200d]*)*$';
 
 function ensureMasterAgentPrefix(text, providerCfg = null) {
   const cfg = providerCfg || getProvider('gemini');
@@ -1362,7 +1362,7 @@ class AgentSwarmManager {
           const rawNow = __revComposerText(composer);
           const isAutoManaged =
             !rawNow || new RegExp(${JSON.stringify(AUTO_PREFIX_RE_SOURCE)}, 'i').test(rawNow);
-          const targetPrefix = '[Master Agent] ' + ${JSON.stringify(modeInstruction)} + ' @Rev Agent Ide';
+          const targetPrefix = '[Master Agent] ' + ${JSON.stringify(modeInstruction)} + ' @Rev Unified';
           if (isAutoManaged && rawNow !== targetPrefix) {
             __revSetComposer(composer, targetPrefix);
           }

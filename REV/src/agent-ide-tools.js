@@ -1310,7 +1310,7 @@ function registerAgentIdeTools(server, options = {}) {
   registerTool(
     server,
     'peer_memory',
-    'Shared Memory & Sync store for Antigravity and Gemini Web (@Rev Agent Ide). Read/write shared goal, owned file scopes (to avoid edit conflicts), key-value findings/decisions, and sync events across both agents.',
+    'Shared Memory & Sync store for Antigravity and Gemini Web (@Rev Unified). Read/write shared goal, owned file scopes (to avoid edit conflicts), key-value findings/decisions, and sync events across both agents.',
     {
       action: z.enum(['read', 'write', 'clear']).optional().describe('Operation: read (default), write, or clear'),
       author: z.string().optional().describe('Caller identity (e.g. "antigravity" or "gemini-web")'),
