@@ -1316,9 +1316,12 @@ ytCheckUpdateBtn.addEventListener('click', async () => {
     if (!info.ok) {
       ytUpdateStatus.textContent = info.error || 'Lỗi kiểm tra';
       ytInstallUpdateBtn.style.display = 'none';
-    } else if (info.updateAvailable && info.installerUrl) {
-      ytUpdateStatus.textContent = `Có bản mới v${info.latestVersion} (${info.installerSizeMB} MB)!`;
+    } else if (info.updateAvailable && (info.supportsQuickUpdate || info.installerUrl)) {
+      ytUpdateStatus.textContent = info.supportsQuickUpdate
+        ? `Có bản mới v${info.latestVersion} (Cập nhật nhanh)!`
+        : `Có bản mới v${info.latestVersion} (${info.installerSizeMB} MB)!`;
       ytUpdateStatus.style.color = '#4ade80';
+      ytInstallUpdateBtn.textContent = info.supportsQuickUpdate ? 'Cập nhật nhanh' : 'Tải & Cài';
       ytInstallUpdateBtn.style.display = 'inline-flex';
     } else {
       ytUpdateStatus.textContent = `Mới nhất (v${info.currentVersion}${info.latestTag ? ` · ${info.latestTag}` : ''})`;
@@ -1334,26 +1337,35 @@ ytCheckUpdateBtn.addEventListener('click', async () => {
 });
 
 ytInstallUpdateBtn.addEventListener('click', async () => {
-  if (!pendingUpdateInfo?.installerUrl) return;
+  if (!pendingUpdateInfo?.supportsQuickUpdate && !pendingUpdateInfo?.installerUrl) return;
+  const isQuick = Boolean(pendingUpdateInfo?.supportsQuickUpdate);
   ytInstallUpdateBtn.disabled = true;
-  ytInstallUpdateBtn.textContent = 'Đang tải...';
+  ytInstallUpdateBtn.textContent = isQuick ? 'Đang cập nhật...' : 'Đang tải...';
   try {
     const res = await fetch('http://127.0.0.1:9334/api/update/apply', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        installerUrl: pendingUpdateInfo.installerUrl,
-        installerName: pendingUpdateInfo.installerName,
-      }),
+      body: JSON.stringify(
+        isQuick
+          ? {
+              mode: 'quick',
+              latestTag: pendingUpdateInfo.latestTag,
+              zipUrl: pendingUpdateInfo.zipUrl,
+            }
+          : {
+              installerUrl: pendingUpdateInfo.installerUrl,
+              installerName: pendingUpdateInfo.installerName,
+            }
+      ),
     });
     const out = await res.json();
     if (!res.ok || !out.ok) throw new Error(out.error || 'Lỗi tải bản cập nhật');
-    setYtMcpFeedback('Đã tải xong & mở trình cài đặt!');
+    setYtMcpFeedback(isQuick ? 'Đã cập nhật code mới, đang khởi động lại...' : 'Đã tải xong & mở trình cài đặt!');
   } catch (err) {
     setYtMcpFeedback(err.message, true);
   } finally {
     ytInstallUpdateBtn.disabled = false;
-    ytInstallUpdateBtn.textContent = 'Tải & Cài';
+    ytInstallUpdateBtn.textContent = isQuick ? 'Cập nhật nhanh' : 'Tải & Cài';
   }
 });
 

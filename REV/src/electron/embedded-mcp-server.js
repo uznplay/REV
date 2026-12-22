@@ -6,7 +6,7 @@ const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
 const { registerRevBrowserTools, REV_MCP_INSTRUCTIONS } = require('../rev-mcp-tools');
 const { workspace } = require('../platform/workspace');
-const { checkForUpdates, downloadAndLaunchUpdate, gitPullUpdate } = require('./github-updater');
+const { checkForUpdates, downloadAndLaunchUpdate, applyLightweightUpdate, gitPullUpdate } = require('./github-updater');
 
 function findNgrokBin() {
   const localApp = process.env.LOCALAPPDATA || '';
@@ -289,7 +289,18 @@ class EmbeddedMcpServer {
         if (req.method === 'POST' && pathname === '/api/update/apply') {
           try {
             const body = await readJsonBody(req);
-            if (body.mode === 'git') {
+            if (body.mode === 'quick') {
+              const out = await applyLightweightUpdate({ latestTag: body.latestTag, zipUrl: body.zipUrl });
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify(out));
+              setTimeout(() => {
+                try {
+                  const { app } = require('electron');
+                  app.relaunch();
+                  app.exit(0);
+                } catch {}
+              }, 800);
+            } else if (body.mode === 'git') {
               const out = gitPullUpdate();
               res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
               res.end(JSON.stringify(out));
