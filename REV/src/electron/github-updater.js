@@ -122,7 +122,25 @@ async function checkForUpdates() {
   };
 }
 
-async function downloadAndLaunchUpdate(installerUrl, fileName) {
+const downloadState = {
+  active: false,
+  fileName: '',
+  downloadedBytes: 0,
+  totalBytes: 0,
+  downloadedMB: 0,
+  totalMB: 0,
+  percent: 0,
+  speedMBps: 0,
+  done: false,
+  error: null,
+  savedPath: '',
+};
+
+function getDownloadProgress() {
+  return { ...downloadState };
+}
+
+async function downloadAndLaunchUpdate(installerUrl, fileName, { onProgress } = {}) {
   if (!installerUrl || !String(installerUrl).startsWith('https://')) {
     throw new Error('Không có link tải bản cập nhật hợp lệ.');
   }
@@ -131,16 +149,77 @@ async function downloadAndLaunchUpdate(installerUrl, fileName) {
   fs.mkdirSync(targetDir, { recursive: true });
   const targetPath = path.join(targetDir, safeName);
 
-  const res = await fetch(installerUrl, {
-    headers: { 'User-Agent': `REV-Browser/${getCurrentVersion()}` },
+  Object.assign(downloadState, {
+    active: true,
+    fileName: safeName,
+    downloadedBytes: 0,
+    totalBytes: 0,
+    downloadedMB: 0,
+    totalMB: 0,
+    percent: 0,
+    speedMBps: 0,
+    done: false,
+    error: null,
+    savedPath: targetPath,
   });
-  if (!res.ok) throw new Error(`Tải bản cập nhật thất bại (HTTP ${res.status}).`);
-  const buf = Buffer.from(await res.arrayBuffer());
-  fs.writeFileSync(targetPath, buf);
 
-  const child = spawn(targetPath, [], { detached: true, stdio: 'ignore' });
-  child.unref();
-  return { ok: true, savedPath: targetPath, bytes: buf.length, launched: true };
+  const startedAt = Date.now();
+  const ws = fs.createWriteStream(targetPath);
+  try {
+    const res = await fetch(installerUrl, {
+      headers: { 'User-Agent': `REV-Browser/${getCurrentVersion()}` },
+    });
+    if (!res.ok) throw new Error(`Tải bản cập nhật thất bại (HTTP ${res.status}).`);
+    const totalBytes = Number(res.headers.get('content-length') || 0);
+    downloadState.totalBytes = totalBytes;
+    downloadState.totalMB = totalBytes > 0 ? Number((totalBytes / 1048576).toFixed(1)) : 0;
+
+    if (res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength) {
+          ws.write(Buffer.from(value));
+          downloadState.downloadedBytes += value.byteLength;
+          downloadState.downloadedMB = Number((downloadState.downloadedBytes / 1048576).toFixed(1));
+          const elapsedSec = Math.max(0.2, (Date.now() - startedAt) / 1000);
+          downloadState.speedMBps = Number((downloadState.downloadedBytes / 1048576 / elapsedSec).toFixed(1));
+          downloadState.percent = totalBytes > 0 ? Math.min(100, Math.round((downloadState.downloadedBytes / totalBytes) * 100)) : 0;
+          if (typeof onProgress === 'function') onProgress(getDownloadProgress());
+        }
+      }
+    } else {
+      const buf = Buffer.from(await res.arrayBuffer());
+      ws.write(buf);
+      downloadState.downloadedBytes = buf.length;
+      downloadState.downloadedMB = Number((buf.length / 1048576).toFixed(1));
+      downloadState.totalBytes = buf.length;
+      downloadState.totalMB = downloadState.downloadedMB;
+      downloadState.percent = 100;
+    }
+
+    await new Promise((resolve, reject) => {
+      ws.on('finish', resolve);
+      ws.on('error', reject);
+      ws.end();
+    });
+
+    downloadState.active = false;
+    downloadState.done = true;
+    downloadState.percent = 100;
+    if (typeof onProgress === 'function') onProgress(getDownloadProgress());
+
+    const child = spawn(targetPath, [], { detached: true, stdio: 'ignore' });
+    child.unref();
+    return { ok: true, savedPath: targetPath, bytes: downloadState.downloadedBytes, launched: true };
+  } catch (err) {
+    try { ws.destroy(); } catch {}
+    downloadState.active = false;
+    downloadState.error = err?.message || String(err);
+    if (typeof onProgress === 'function') onProgress(getDownloadProgress());
+    throw err;
+  }
 }
 
 /**
@@ -228,6 +307,7 @@ module.exports = {
   REPO_URL,
   getCurrentVersion,
   checkForUpdates,
+  getDownloadProgress,
   downloadAndLaunchUpdate,
   applyLightweightUpdate,
   gitPullUpdate,

@@ -6,7 +6,7 @@ const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
 const { registerRevBrowserTools, REV_MCP_INSTRUCTIONS } = require('../rev-mcp-tools');
 const { workspace } = require('../platform/workspace');
-const { checkForUpdates, downloadAndLaunchUpdate, applyLightweightUpdate, gitPullUpdate } = require('./github-updater');
+const { checkForUpdates, getDownloadProgress, downloadAndLaunchUpdate, applyLightweightUpdate, gitPullUpdate } = require('./github-updater');
 
 function findNgrokBin() {
   const localApp = process.env.LOCALAPPDATA || '';
@@ -286,6 +286,11 @@ class EmbeddedMcpServer {
           }
           return;
         }
+        if (req.method === 'GET' && pathname === '/api/update/progress') {
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: true, ...getDownloadProgress() }));
+          return;
+        }
         if (req.method === 'POST' && pathname === '/api/update/apply') {
           try {
             const body = await readJsonBody(req);
@@ -304,6 +309,13 @@ class EmbeddedMcpServer {
               const out = gitPullUpdate();
               res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
               res.end(JSON.stringify(out));
+            } else if (body.async) {
+              const cur = getDownloadProgress();
+              if (!cur.active) {
+                downloadAndLaunchUpdate(body.installerUrl, body.installerName).catch(() => {});
+              }
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: true, started: true }));
             } else {
               const out = await downloadAndLaunchUpdate(body.installerUrl, body.installerName);
               res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });

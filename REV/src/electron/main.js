@@ -463,7 +463,18 @@ async function createMainWindow() {
           cancelId: 1,
         });
         if (response === 0) {
-          await downloadAndLaunchUpdate(info.installerUrl, info.installerName);
+          try {
+            await downloadAndLaunchUpdate(info.installerUrl, info.installerName, {
+              onProgress: (p) => {
+                if (!mainWindow || mainWindow.isDestroyed()) return;
+                if (p.done || p.error) mainWindow.setProgressBar(-1);
+                else if (p.totalBytes > 0) mainWindow.setProgressBar(Math.max(0.02, p.percent / 100));
+                else mainWindow.setProgressBar(2, { mode: 'indeterminate' });
+              },
+            });
+          } finally {
+            if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setProgressBar(-1);
+          }
         }
       }
     } catch {

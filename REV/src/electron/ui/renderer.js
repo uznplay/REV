@@ -1336,21 +1336,52 @@ ytCheckUpdateBtn.addEventListener('click', async () => {
 
 ytInstallUpdateBtn.addEventListener('click', async () => {
   if (!pendingUpdateInfo?.installerUrl) return;
+  const progressWrap = document.getElementById('ytUpdateProgressWrap');
+  const progressText = document.getElementById('ytUpdateProgressText');
+  const progressPct = document.getElementById('ytUpdateProgressPct');
+  const progressFill = document.getElementById('ytUpdateProgressFill');
   ytInstallUpdateBtn.disabled = true;
   ytInstallUpdateBtn.textContent = 'Đang tải...';
+  if (progressWrap) progressWrap.style.display = 'flex';
+  if (progressText) progressText.textContent = 'Đang kết nối GitHub...';
+  if (progressPct) progressPct.textContent = '0%';
+  if (progressFill) progressFill.style.width = '0%';
+
   try {
     const res = await fetch('http://127.0.0.1:9334/api/update/apply', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        async: true,
         installerUrl: pendingUpdateInfo.installerUrl,
         installerName: pendingUpdateInfo.installerName,
       }),
     });
-    const out = await res.json();
-    if (!res.ok || !out.ok) throw new Error(out.error || 'Lỗi tải bản cập nhật');
-    setYtMcpFeedback('Đã tải xong & mở trình cài đặt!');
+    const startOut = await res.json();
+    if (!res.ok || !startOut.ok) throw new Error(startOut.error || 'Lỗi bắt đầu tải bản cập nhật');
+
+    while (true) {
+      await new Promise((r) => setTimeout(r, 400));
+      const pRes = await fetch('http://127.0.0.1:9334/api/update/progress');
+      const p = await pRes.json();
+      if (p.error) throw new Error(p.error);
+      const pct = Number(p.percent || 0);
+      if (progressFill) progressFill.style.width = `${pct}%`;
+      if (progressPct) progressPct.textContent = `${pct}%`;
+      if (progressText) {
+        progressText.textContent = p.totalMB > 0
+          ? `Đang tải: ${p.downloadedMB} / ${p.totalMB} MB (${p.speedMBps} MB/s)`
+          : `Đang tải: ${p.downloadedMB || 0} MB...`;
+      }
+      if (p.done) {
+        if (progressText) progressText.textContent = 'Tải xong! Đang mở trình cài đặt...';
+        setYtMcpFeedback('Đã tải xong & mở trình cài đặt!');
+        break;
+      }
+      if (!p.active && !p.done) break;
+    }
   } catch (err) {
+    if (progressText) progressText.textContent = err.message;
     setYtMcpFeedback(err.message, true);
   } finally {
     ytInstallUpdateBtn.disabled = false;
