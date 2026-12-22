@@ -39,11 +39,13 @@ async function checkForUpdates() {
   const headers = {
     'User-Agent': `REV-Browser/${currentVersion}`,
     Accept: 'application/vnd.github+json',
+    'Cache-Control': 'no-cache',
+    Pragma: 'no-cache',
   };
 
   // 1. Check latest GitHub Release (with .exe installer asset)
   try {
-    const res = await fetch(RELEASES_API, { headers });
+    const res = await fetch(`${RELEASES_API}?t=${Date.now()}`, { headers, cache: 'no-store' });
     if (res.ok) {
       const rel = await res.json();
       const latestTag = String(rel.tag_name || '').trim();

@@ -598,7 +598,7 @@ async function createMainWindow() {
   try {
     const info = await Promise.race([
       checkForUpdates(),
-      new Promise((r) => setTimeout(() => r(null), 5000)),
+      new Promise((r) => setTimeout(() => r(null), 12000)),
     ]);
     if (info?.ok && info.updateAvailable && info.installerUrl) {
       allowMainWindow = false;
