@@ -1,0 +1,1418 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>REV 2 — AI &amp; RE Browser</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #14161a;
+      color: #e6edf3;
+      user-select: none;
+      overflow: hidden;
+    }
+    .chrome-top {
+      display: flex;
+      flex-direction: column;
+      height: 86px;
+      border-bottom: 1px solid #262b33;
+      background: #14161a;
+    }
+    .tab-bar {
+      display: flex;
+      align-items: center;
+      height: 38px;
+      padding: 4px 8px 0 8px;
+      gap: 4px;
+      overflow-x: auto;
+      background: #0f1115;
+    }
+    .tab-bar::-webkit-scrollbar { display: none; }
+    .tab {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 34px;
+      min-width: 120px;
+      max-width: 220px;
+      padding: 0 10px;
+      border-radius: 8px 8px 0 0;
+      background: #181b21;
+      color: #9aa4b2;
+      font-size: 12px;
+      cursor: pointer;
+      border: 1px solid transparent;
+      border-bottom: none;
+      transition: background 0.15s;
+    }
+    .tab:hover { background: #1f242c; color: #d8dee9; }
+    .tab.active {
+      background: #1c2028;
+      color: #ffffff;
+      border-color: #2b313c;
+    }
+    .tab-title {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .tab-close {
+      width: 18px;
+      height: 18px;
+      border: none;
+      background: transparent;
+      color: #8b949e;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 13px;
+      line-height: 1;
+    }
+    .tab-close:hover { background: #30363d; color: #fff; }
+    .new-tab-btn {
+      width: 28px;
+      height: 28px;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: #9aa4b2;
+      font-size: 18px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .new-tab-btn:hover { background: #222730; color: #fff; }
+
+    .nav-bar {
+      display: flex;
+      align-items: center;
+      height: 48px;
+      padding: 0 10px;
+      gap: 6px;
+      background: #1c2028;
+    }
+    .nav-btn {
+      height: 32px;
+      min-width: 32px;
+      padding: 0 8px;
+      border: 1px solid #2b313c;
+      border-radius: 6px;
+      background: #161920;
+      color: #c9d1d9;
+      font-size: 13px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      white-space: nowrap;
+    }
+    .nav-btn:hover { background: #252b36; color: #fff; }
+    .nav-btn:disabled { opacity: 0.4; cursor: default; }
+    .url-form { flex: 1; display: flex; min-width: 120px; }
+    .url-input {
+      width: 100%;
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 6px;
+      border: 1px solid #2b313c;
+      background: #0f1115;
+      color: #e6edf3;
+      font-size: 13px;
+      outline: none;
+    }
+    .url-input:focus { border-color: #4f8cff; }
+
+    .mcp-badge, .omni-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .mcp-badge {
+      background: #13221a;
+      border: 1px solid #22543d;
+      color: #68d391;
+      cursor: pointer;
+    }
+    .mcp-badge:hover {
+      background: #183024;
+      border-color: #38a169;
+    }
+    .mcp-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #48bb78;
+    }
+
+    .omni-badge {
+      cursor: pointer;
+      background: #171e2c;
+      border: 1px solid #2d3f63;
+      color: #93c5fd;
+      transition: all 0.15s ease;
+    }
+    .omni-badge:hover {
+      background: #1e293b;
+      border-color: #4f8cff;
+      color: #fff;
+    }
+    .omni-badge.active {
+      background: #1d4ed8;
+      border-color: #60a5fa;
+      color: #fff;
+    }
+    .omni-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #64748b;
+    }
+    .omni-dot.running, .omni-dot.external { background: #48bb78; box-shadow: 0 0 6px #48bb78; }
+    .omni-dot.starting { background: #ecc94b; animation: pulse 1s infinite; }
+    .omni-dot.error { background: #f56565; }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+
+    /* Extension toolbar */
+    .ext-actions { display: flex; align-items: center; gap: 4px; }
+    .ext-action-btn {
+      width: 30px;
+      height: 30px;
+      padding: 0;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      background: transparent;
+      color: #c9d1d9;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .ext-action-btn:hover { background: #252b36; }
+    .ext-action-icon { border-radius: 4px; object-fit: contain; }
+    .ext-action-glyph {
+      border-radius: 4px;
+      background: #4a5568;
+      color: #fff;
+      font-weight: 700;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .ext-puzzle svg { width: 18px; height: 18px; }
+    .ext-puzzle.active { background: #252b36; color: #fff; }
+    .ext-menu {
+      display: none;
+      height: 240px;
+      background: #14171d;
+      border-bottom: 1px solid #2b313c;
+      padding: 10px 14px;
+      overflow-y: auto;
+    }
+    .ext-menu.open { display: block; }
+    .ext-menu-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+      font-size: 12px;
+      color: #8b949e;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .ext-menu-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      margin-bottom: 6px;
+      border-radius: 8px;
+      background: #1c2028;
+      border: 1px solid #2b313c;
+    }
+    .ext-menu-icon {
+      width: 28px;
+      height: 28px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .ext-menu-icon img { width: 28px; height: 28px; object-fit: contain; }
+    .ext-menu-meta { flex: 1; min-width: 0; }
+    .ext-menu-name {
+      font-size: 13px;
+      color: #e6edf3;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .ext-menu-desc {
+      font-size: 11px;
+      color: #8b949e;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .addons-panel {
+      display: none;
+      height: 180px;
+      background: #14171d;
+      border-bottom: 1px solid #2b313c;
+      padding: 10px 14px;
+      overflow-y: auto;
+      gap: 16px;
+    }
+    .addons-panel.open {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+    }
+    .addons-head {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+      font-size: 12px;
+      color: #8b949e;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .addon-col h4 {
+      font-size: 12px;
+      color: #8b949e;
+      margin-bottom: 8px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .addon-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 8px;
+      margin-bottom: 6px;
+      border-radius: 6px;
+      background: #1c2028;
+      border: 1px solid #2b313c;
+      font-size: 12px;
+    }
+    .addon-actions { display: flex; gap: 6px; }
+    .mini-btn {
+      padding: 3px 9px;
+      font-size: 11px;
+      border-radius: 5px;
+      border: 1px solid #30363d;
+      background: #21262d;
+      color: #c9d1d9;
+      cursor: pointer;
+    }
+    .mini-btn:hover { background: #30363d; color: #fff; }
+    .mini-btn.primary {
+      background: #2563eb;
+      border-color: #3b82f6;
+      color: #fff;
+    }
+    .mini-btn.primary:hover { background: #1d4ed8; }
+    .mini-btn.success {
+      background: #166534;
+      border-color: #22c55e;
+      color: #dcfce7;
+    }
+    .mini-btn.danger {
+      background: #7f1d1d;
+      border-color: #ef4444;
+      color: #fee2e2;
+    }
+
+    /* OmniRoute Studio Sidebar (Right Panel) */
+    .omni-sidebar {
+      position: fixed;
+      top: 86px;
+      right: 0;
+      bottom: 0;
+      width: 420px;
+      background: #12151b;
+      border-left: 1px solid #2b313c;
+      display: none;
+      flex-direction: column;
+      z-index: 50;
+    }
+    .omni-sidebar.open { display: flex; }
+    .omni-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      background: #161a22;
+      border-bottom: 1px solid #262b33;
+      gap: 8px;
+    }
+    .omni-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #f8fafc;
+    }
+    .omni-pill {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: #1e293b;
+      color: #93c5fd;
+      border: 1px solid #334155;
+      text-transform: uppercase;
+    }
+    .omni-pill.running, .omni-pill.external {
+      background: #132a1d;
+      color: #68d391;
+      border-color: #22543d;
+    }
+    .omni-pill.starting {
+      background: #2c2411;
+      color: #f6e05e;
+      border-color: #744210;
+    }
+    .omni-pill.error {
+      background: #2d1414;
+      color: #fc8181;
+      border-color: #742a2a;
+    }
+    .omni-tabs {
+      display: flex;
+      background: #0f1117;
+      border-bottom: 1px solid #262b33;
+      padding: 0 8px;
+      gap: 4px;
+    }
+    .omni-tab {
+      flex: 1;
+      padding: 9px 6px;
+      border: none;
+      background: transparent;
+      color: #8b949e;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      border-bottom: 2px solid transparent;
+    }
+    .omni-tab:hover { color: #e2e8f0; }
+    .omni-tab.active {
+      color: #60a5fa;
+      border-bottom-color: #60a5fa;
+    }
+    .omni-body {
+      flex: 1;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .omni-pane {
+      display: none;
+      flex: 1;
+      flex-direction: column;
+      overflow-y: auto;
+      padding: 12px;
+      gap: 10px;
+      user-select: text;
+    }
+    .omni-pane.active { display: flex; }
+
+    .omni-card {
+      background: #181c24;
+      border: 1px solid #282e39;
+      border-radius: 8px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .omni-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .omni-label { color: #8b949e; font-size: 11px; }
+    .omni-val { color: #e6edf3; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+
+    .omni-input, .omni-select, .omni-textarea {
+      width: 100%;
+      background: #0f1218;
+      border: 1px solid #2b313c;
+      color: #e6edf3;
+      border-radius: 6px;
+      padding: 7px 9px;
+      font-size: 12px;
+      font-family: inherit;
+      outline: none;
+    }
+    .omni-input:focus, .omni-select:focus, .omni-textarea:focus { border-color: #4f8cff; }
+
+    .omni-btn-group { display: flex; gap: 6px; flex-wrap: wrap; }
+    .omni-stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .omni-stat-box {
+      background: #181c24;
+      border: 1px solid #282e39;
+      border-radius: 8px;
+      padding: 8px;
+      text-align: center;
+    }
+    .omni-stat-num { font-size: 16px; font-weight: 700; color: #60a5fa; }
+    .omni-stat-lbl { font-size: 10px; color: #8b949e; text-transform: uppercase; margin-top: 2px; }
+
+    /* Chat Copilot */
+    .copilot-controls {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .copilot-model-row { display: flex; gap: 6px; align-items: center; }
+    .copilot-quick { display: flex; gap: 5px; flex-wrap: wrap; }
+    .quick-chip {
+      padding: 3px 8px;
+      font-size: 11px;
+      border-radius: 999px;
+      border: 1px solid #2e3746;
+      background: #1a202c;
+      color: #cbd5e1;
+      cursor: pointer;
+    }
+    .quick-chip:hover { background: #263042; border-color: #4f8cff; color: #fff; }
+    .chat-messages {
+      flex: 1;
+      min-height: 200px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 6px 2px;
+    }
+    .chat-msg {
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .chat-msg.user {
+      background: #1e3a5f;
+      border: 1px solid #2b5285;
+      color: #f0f9ff;
+      align-self: flex-end;
+      max-width: 90%;
+    }
+    .chat-msg.assistant {
+      background: #1a1f28;
+      border: 1px solid #2a313d;
+      color: #e2e8f0;
+      align-self: flex-start;
+      max-width: 96%;
+    }
+    .chat-msg.error {
+      background: #2b1416;
+      border: 1px solid #7f1d1d;
+      color: #fecaca;
+    }
+    .chat-meta {
+      font-size: 10px;
+      color: #8b949e;
+      margin-bottom: 4px;
+      display: flex;
+      justify-content: space-between;
+    }
+    .chat-compose {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      border-top: 1px solid #262b33;
+      padding-top: 8px;
+    }
+    .chat-compose-actions {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .log-box {
+      flex: 1;
+      min-height: 180px;
+      background: #0b0d11;
+      border: 1px solid #262b33;
+      border-radius: 6px;
+      padding: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      line-height: 1.4;
+      color: #94a3b8;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+    .model-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 9px;
+      background: #181c24;
+      border: 1px solid #282e39;
+      border-radius: 6px;
+      font-size: 12px;
+    }
+    .model-id {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+      color: #e2e8f0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex: 1;
+    }
+
+    /* YouTube Auto-Uploader */
+    .yt-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+      background: #2b1416;
+      border: 1px solid #7f1d1d;
+      color: #fca5a5;
+      transition: all 0.15s ease;
+    }
+    .yt-badge:hover {
+      background: #3f181b;
+      border-color: #ef4444;
+      color: #fff;
+    }
+    .yt-badge.active {
+      background: #dc2626;
+      border-color: #f87171;
+      color: #fff;
+    }
+    .yt-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #ef4444;
+    }
+    .yt-dot.running {
+      background: #48bb78;
+      box-shadow: 0 0 6px #48bb78;
+      animation: pulse 1s infinite;
+    }
+    .yt-form-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .yt-file-row {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .yt-file-path {
+      flex: 1;
+      font-size: 11px;
+      color: #94a3b8;
+      background: #0f1115;
+      border: 1px solid #262b33;
+      border-radius: 6px;
+      padding: 5px 8px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .yt-two-col {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .yt-job-card {
+      background: #181c23;
+      border: 1px solid #262b33;
+      border-radius: 8px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .yt-job-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .yt-job-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: #e6edf3;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex: 1;
+    }
+    .yt-status-pill {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .yt-status-pill.pending { background: #1e293b; color: #93c5fd; }
+    .yt-status-pill.running { background: #3b2f0b; color: #facc15; }
+    .yt-status-pill.done { background: #143322; color: #68d391; }
+    .yt-status-pill.ready_for_review { background: #1e2a3a; color: #38bdf8; }
+    .yt-status-pill.error { background: #3b1416; color: #fca5a5; }
+    .yt-status-pill.cancelled { background: #262b33; color: #94a3b8; }
+    .yt-job-meta {
+      font-size: 11px;
+      color: #94a3b8;
+      line-height: 1.35;
+      word-break: break-word;
+    }
+    .yt-job-err {
+      font-size: 11px;
+      color: #fca5a5;
+      background: #2b1416;
+      border: 1px solid #5c1d22;
+      border-radius: 5px;
+      padding: 4px 7px;
+      word-break: break-word;
+    }
+    .yt-link {
+      color: #60a5fa;
+      font-size: 11px;
+      text-decoration: underline;
+      cursor: pointer;
+    }
+
+    /* 50/50 Split-Screen Mode Launcher (Clean Dark Monochrome + Red YT Logo) */
+    .split-launcher {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      background: #09090b;
+    }
+    .split-launcher.hidden { display: none; }
+    .split-half {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 44px 36px;
+      cursor: pointer;
+      transition: background 0.18s ease;
+      overflow: hidden;
+      text-align: center;
+      gap: 14px;
+      background: #09090b;
+    }
+    .split-half.yt-side {
+      border-right: 1px solid #27272a;
+    }
+    .split-half:hover {
+      background: #111113;
+    }
+    .split-icon {
+      width: 64px;
+      height: 64px;
+      border-radius: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 26px;
+      font-weight: 800;
+      background: #18181b;
+      border: 1px solid #27272a;
+      color: #fafafa;
+      transition: transform 0.18s ease;
+    }
+    .split-half.yt-side .split-icon {
+      background: #dc2626;
+      border-color: #dc2626;
+      color: #ffffff;
+    }
+    .split-half:hover .split-icon { transform: scale(1.05); }
+    .split-title {
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.3px;
+      color: #fafafa;
+    }
+    .split-desc {
+      max-width: 340px;
+      font-size: 13px;
+      line-height: 1.55;
+      color: #a1a1aa;
+    }
+    .split-tags {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 6px;
+      max-width: 360px;
+    }
+    .split-tag {
+      font-size: 11px;
+      font-weight: 500;
+      padding: 3px 9px;
+      border-radius: 5px;
+      background: #111113;
+      border: 1px solid #27272a;
+      color: #d4d4d8;
+    }
+    .split-cta {
+      margin-top: 8px;
+      height: 36px;
+      padding: 0 20px;
+      border-radius: 6px;
+      border: 1px solid #fafafa;
+      background: #fafafa;
+      color: #09090b;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: opacity 0.15s ease;
+    }
+    .split-half:hover .split-cta { opacity: 0.9; }
+
+    /* Dedicated Auto YouTube Mode Topbar (52px, Clean Dark Monochrome + Red YT Logo) */
+    .yt-mode-header {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      height: 52px;
+      padding: 0 20px;
+      background: #09090b;
+      border-bottom: 1px solid #27272a;
+    }
+    body.mode-youtube .yt-mode-header { display: flex; }
+    body.mode-youtube .chrome-top,
+    body.mode-youtube .ext-menu,
+    body.mode-youtube .addons-panel,
+    body.mode-youtube .omni-sidebar { display: none !important; }
+    .yt-mode-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 14px;
+      font-weight: 700;
+      color: #fafafa;
+    }
+    .yt-mode-logo {
+      width: 28px;
+      height: 20px;
+      border-radius: 5px;
+      background: #dc2626;
+      color: #ffffff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+    }
+    .yt-mode-nav {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .yt-mode-btn {
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 6px;
+      border: 1px solid #27272a;
+      background: #111113;
+      color: #d4d4d8;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.12s, color 0.12s, border-color 0.12s;
+    }
+    .yt-mode-btn:hover { background: #18181b; border-color: #3f3f46; color: #fafafa; }
+    .yt-mode-btn.active { background: #fafafa; border-color: #fafafa; color: #09090b; }
+    .yt-mode-btn.blue { background: #111113; border-color: #27272a; color: #fafafa; }
+    .yt-mode-btn.blue:hover { background: #18181b; border-color: #52525b; }
+    .yt-mcp-dot {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #71717a;
+      margin-right: 5px;
+      vertical-align: middle;
+    }
+    .yt-mcp-dot.live { background: #22c55e; }
+    .yt-mcp-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 9500;
+      background: rgba(0,0,0,0.55);
+      display: none;
+      align-items: flex-start;
+      justify-content: flex-end;
+      padding: 58px 18px 0 0;
+    }
+    .yt-mcp-backdrop.open { display: flex; }
+    .yt-mcp-modal {
+      width: 390px;
+      background: #0c0c0e;
+      border: 1px solid #27272a;
+      border-radius: 10px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      color: #fafafa;
+      box-shadow: 0 18px 40px rgba(0,0,0,0.6);
+    }
+    .yt-mcp-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .yt-mcp-url {
+      background: #111113;
+      border: 1px solid #27272a;
+      border-radius: 6px;
+      padding: 7px 9px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      color: #e4e4e7;
+      word-break: break-all;
+    }
+    .yt-mcp-input {
+      width: 100%;
+      background: #111113;
+      border: 1px solid #27272a;
+      border-radius: 6px;
+      padding: 7px 9px;
+      color: #fafafa;
+      font-size: 12px;
+      outline: none;
+    }
+    .yt-mcp-input:focus { border-color: #71717a; }
+  </style>
+</head>
+<body>
+  <!-- 50/50 Split-Screen Mode Launcher -->
+  <div class="split-launcher" id="revSplitLauncher">
+    <div class="split-half yt-side" id="chooseAutoYoutube">
+      <div class="split-icon">&#9654;</div>
+      <div class="split-title">Auto YouTube Studio</div>
+      <div class="split-desc">
+        Giao diện chuyên biệt để đăng video YouTube tự động hàng loạt, gắn Thumbnail, AI Use, End Screen, Cards rải đều timeline và hẹn giờ đăng.
+      </div>
+      <div class="split-tags">
+        <span class="split-tag">Dashboard Quản Lý</span>
+        <span class="split-tag">AI Use (Yes/No)</span>
+        <span class="split-tag">End Screen Ngẫu Nhiên</span>
+        <span class="split-tag">Cards Rải Đều Timeline</span>
+        <span class="split-tag">Hẹn Giờ &amp; Hàng Đợi</span>
+      </div>
+      <button class="split-cta">Vào Auto YouTube &rarr;</button>
+    </div>
+
+    <div class="split-half rev-side" id="chooseRevBrowser">
+      <div class="split-icon">R2</div>
+      <div class="split-title">REV 2 Browser</div>
+      <div class="split-desc">
+        Trình duyệt AI &amp; Reverse Engineering đa tab tích hợp MCP Server, OmniRoute Copilot, Chrome Extensions (MV3) và Userscripts.
+      </div>
+      <div class="split-tags">
+        <span class="split-tag">Chromium Stealth</span>
+        <span class="split-tag">Embedded MCP</span>
+        <span class="split-tag">OmniRoute Copilot</span>
+        <span class="split-tag">Extensions &amp; DevTools</span>
+        <span class="split-tag">Reverse Engineering</span>
+      </div>
+      <button class="split-cta">Vào REV Browser &rarr;</button>
+    </div>
+  </div>
+
+  <!-- Dedicated Auto YouTube Mode Topbar -->
+  <div class="yt-mode-header" id="ytModeHeader">
+    <div class="yt-mode-brand">
+      <span class="yt-mode-logo">&#9654;</span>
+      <span>REV Auto YouTube Studio</span>
+    </div>
+    <div class="yt-mode-nav">
+      <button class="yt-mode-btn active" id="ytModeDashBtn">Dashboard Quản Lý</button>
+      <button class="yt-mode-btn" id="ytModeAccountsBtn">Kênh &amp; Proxy</button>
+      <button class="yt-mode-btn" id="ytModeStudioBtn">YouTube Studio (Live)</button>
+    </div>
+    <div class="yt-mode-nav">
+      <button class="yt-mode-btn" id="ytModeMcpBtn" title="Cấu hình MCP &amp; Ngrok"><span class="yt-mcp-dot" id="ytMcpDot"></span>MCP</button>
+      <button class="yt-mode-btn" id="ytModeSplitBtn" title="Quay lại màn hình chọn chế độ 50/50">&#8862; Đổi chế độ</button>
+      <button class="yt-mode-btn blue" id="ytModeToBrowserBtn">Sang REV Browser &rarr;</button>
+    </div>
+  </div>
+
+  <!-- Compact MCP & Ngrok Popup -->
+  <div class="yt-mcp-backdrop" id="ytMcpModal">
+    <div class="yt-mcp-modal">
+      <div class="yt-mcp-row">
+        <strong style="font-size:13px;">MCP &amp; Ngrok</strong>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <span id="ytNgrokBadge" style="font-size:10.5px; font-weight:700; padding:2px 8px; border-radius:999px; background:#18181b; border:1px solid #27272a; color:#a1a1aa;">Đang kiểm tra...</span>
+          <button class="yt-mode-btn" style="height:24px; padding:0 8px; font-size:11px;" id="ytMcpCloseBtn">&#215;</button>
+        </div>
+      </div>
+
+      <div style="font-size:11px; color:#a1a1aa; font-weight:600;">Localhost (dùng trên máy này)</div>
+      <div class="yt-mcp-row">
+        <div class="yt-mcp-url" style="flex:1;" id="ytLocalMcpUrlDisplay">http://127.0.0.1:9334/mcp</div>
+        <button class="yt-mode-btn" style="height:28px; padding:0 9px; font-size:11px;" id="ytCopyLocalUrlBtn">Copy</button>
+        <button class="yt-mode-btn" style="height:28px; padding:0 9px; font-size:11px;" id="ytCopyLocalJsonBtn">JSON</button>
+      </div>
+
+      <div style="font-size:11px; color:#a1a1aa; font-weight:600;">Ngrok (dùng từ xa / Gemini Web)</div>
+      <div class="yt-mcp-row">
+        <div class="yt-mcp-url" style="flex:1;" id="ytMcpUrlDisplay">Chưa bật ngrok</div>
+        <button class="yt-mode-btn" style="height:28px; padding:0 9px; font-size:11px;" id="ytCopyMcpUrlBtn">Copy</button>
+        <button class="yt-mode-btn active" style="height:28px; padding:0 9px; font-size:11px;" id="ytCopyMcpJsonBtn">JSON</button>
+      </div>
+
+      <div style="height:1px; background:#27272a;"></div>
+
+      <div style="font-size:11.5px; color:#a1a1aa;">Ngrok Token (<span id="ytNgrokTokenMask">chưa đặt</span>)</div>
+      <input class="yt-mcp-input" id="ytNgrokTokenInput" type="password" placeholder="Dán token mới nếu muốn đổi..." />
+      <div class="yt-mcp-row">
+        <span id="ytMcpFeedback" style="font-size:11px; color:#4ade80;"></span>
+        <button class="yt-mode-btn active" id="ytNgrokRestartBtn">Lưu &amp; Restart Ngrok</button>
+      </div>
+
+      <div style="height:1px; background:#27272a;"></div>
+
+      <div class="yt-mcp-row">
+        <span style="font-size:11.5px; color:#a1a1aa;" id="ytUpdateStatus">Phiên bản: v2.0.0</span>
+        <div style="display:flex; gap:6px;">
+          <button class="yt-mode-btn" style="height:26px; padding:0 9px; font-size:11px;" id="ytCheckUpdateBtn">Kiểm tra cập nhật</button>
+          <button class="yt-mode-btn active" style="height:26px; padding:0 9px; font-size:11px; display:none;" id="ytInstallUpdateBtn">Tải &amp; Cài</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="chrome-top">
+    <div class="tab-bar" id="tabBar"></div>
+    <div class="nav-bar">
+      <button class="nav-btn" id="btnModeSwitch" title="Quay lại màn hình chọn Auto YouTube / REV Browser">&#8862; Đổi chế độ</button>
+      <button class="nav-btn" id="btnBack" title="Back">&#8592;</button>
+      <button class="nav-btn" id="btnForward" title="Forward">&#8594;</button>
+      <button class="nav-btn" id="btnReload" title="Reload">&#8635;</button>
+      <form class="url-form" id="urlForm">
+        <input class="url-input" id="urlInput" type="text" placeholder="Nhập URL hoặc tìm kiếm..." autocomplete="off" />
+      </form>
+      <button class="nav-btn" id="btnProfile" title="Switch between Logged-in Account and Guest mode">Account</button>
+      <div class="ext-actions" id="extActions"></div>
+      <button class="nav-btn ext-puzzle" id="btnExtensions" title="Extensions">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20.5 11H19V7a2 2 0 0 0-2-2h-4V3.5a2.5 2.5 0 0 0-5 0V5H4a2 2 0 0 0-2 2v4h1.5a2.5 2.5 0 0 1 0 5H2v4a2 2 0 0 0 2 2h4v-1.5a2.5 2.5 0 0 1 5 0V22h4a2 2 0 0 0 2-2v-4h1.5a2.5 2.5 0 0 0 0-5z" />
+        </svg>
+      </button>
+      <button class="nav-btn" id="btnDevTools" title="Toggle DevTools">DevTools</button>
+      <button class="nav-btn" id="ytBadge" title="Chuyển sang giao diện Auto YouTube Studio">
+        <span class="yt-dot" id="ytDot" style="display:none;"></span>
+        <span id="ytBadgeText">Auto YouTube &rarr;</span>
+      </button>
+      <button class="omni-badge" id="omniBadge" title="Mở Sidebar tích hợp (Apps, AI Copilot, OmniRoute, MCP)">
+        <span class="omni-dot" id="omniDot"></span>
+        <span id="omniBadgeText">Sidebar Apps</span>
+      </button>
+      <button class="mcp-badge" id="mcpBadge" title="Embedded MCP Server trong REV Browser (bấm để xem chi tiết)">
+        <span class="mcp-dot"></span>
+        <span id="mcpText">MCP Ready</span>
+      </button>
+    </div>
+  </div>
+
+  <div class="ext-menu" id="extMenu">
+    <div class="ext-menu-header">
+      <span>Extensions</span>
+      <button class="mini-btn" id="extMenuManage">Manage Extensions &amp; Scripts</button>
+    </div>
+    <div id="extMenuList"></div>
+  </div>
+
+  <div class="addons-panel" id="addonsPanel">
+    <div class="addons-head">
+      <span>Extensions &amp; Userscripts</span>
+      <button class="mini-btn" id="addonsClose">Close</button>
+    </div>
+    <div class="addon-col">
+      <h4>Chrome Extensions (MV3)</h4>
+      <div id="extList"></div>
+    </div>
+    <div class="addon-col">
+      <h4>Userscripts (Tampermonkey)</h4>
+      <div id="usList"></div>
+    </div>
+  </div>
+
+  <aside class="omni-sidebar" id="omniSidebar">
+    <div class="omni-head">
+      <div class="omni-title">
+        <span>REV 2 Sidebar</span>
+        <span class="omni-pill" id="omniSidebarPill">STOPPED</span>
+      </div>
+      <div class="omni-btn-group">
+        <button class="mini-btn primary" id="omniOpenDashBtn" title="Mở OmniRoute App ngay trong Sidebar">OmniRoute App</button>
+        <button class="mini-btn" id="omniCloseBtn" title="Đóng bảng">&#215;</button>
+      </div>
+    </div>
+
+    <div class="omni-tabs">
+      <button class="omni-tab active" data-omni-tab="copilot">Copilot</button>
+      <button class="omni-tab" data-omni-tab="youtube">YouTube</button>
+      <button class="omni-tab" data-omni-tab="apps">Apps</button>
+      <button class="omni-tab" data-omni-tab="router">Router</button>
+      <button class="omni-tab" data-omni-tab="models">Models</button>
+      <button class="omni-tab" data-omni-tab="mcp">MCP</button>
+      <button class="omni-tab" data-omni-tab="settings">Cài đặt</button>
+    </div>
+
+    <div class="omni-body">
+      <!-- Tab 1: AI Copilot -->
+      <div class="omni-pane active" id="omniPaneCopilot">
+        <div class="copilot-controls">
+          <div class="copilot-model-row">
+            <select class="omni-select" id="copilotModelSelect">
+              <option value="">-- Chọn Model OmniRoute --</option>
+            </select>
+            <button class="mini-btn" id="copilotRefreshModels" title="Tải lại danh sách model">&#8635;</button>
+          </div>
+          <input class="omni-input" id="copilotModelCustom" type="text" placeholder="Hoặc nhập nhanh Model / Combo ID (vd: gpt-4o, combo/...)" />
+          <label class="omni-row" style="justify-content:flex-start; cursor:pointer; font-size:11.5px; color:#cbd5e1;">
+            <input type="checkbox" id="copilotAttachPage" checked />
+            <span>Đính kèm ngữ cảnh tab hiện tại (URL, DOM text, Console/Network)</span>
+          </label>
+          <div class="copilot-quick">
+            <button class="quick-chip" data-prompt="Tóm tắt ngắn gọn nội dung và mục đích của trang web này.">Tóm tắt trang</button>
+            <button class="quick-chip" data-prompt="Phân tích các API / Network requests và chỉ ra các endpoint quan trọng.">Phân tích API</button>
+            <button class="quick-chip" data-prompt="Kiểm tra các lỗi Console/Network hiện có và đề xuất cách khắc phục.">Tìm lỗi Console</button>
+            <button class="quick-chip" data-prompt="Gợi ý hướng Reverse Engineering / Userscript / Hook cho trang web này.">Gợi ý RE/Hook</button>
+          </div>
+        </div>
+
+        <div class="chat-messages" id="copilotMessages">
+          <div class="chat-msg assistant">
+            <div class="chat-meta"><span>REV 2 × OmniRoute Copilot</span></div>
+            Chọn model và đặt câu hỏi. Bật "Đính kèm ngữ cảnh tab hiện tại" để AI đọc trực tiếp trang web bạn đang mở.
+          </div>
+        </div>
+
+        <div class="chat-compose">
+          <textarea class="omni-textarea" id="copilotInput" rows="3" placeholder="Hỏi AI qua OmniRoute... (Enter gửi, Shift+Enter xuống dòng)"></textarea>
+          <div class="chat-compose-actions">
+            <button class="mini-btn" id="copilotClearChat">Xóa chat</button>
+            <button class="mini-btn primary" id="copilotSendBtn">Gửi tới OmniRoute</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab: YouTube Auto-Uploader -->
+      <div class="omni-pane" id="omniPaneYoutube">
+        <div class="omni-card">
+          <div class="omni-row">
+            <span class="omni-label">Trạng thái</span>
+            <span class="omni-val" id="ytStatusText">Sẵn sàng</span>
+          </div>
+          <div class="omni-btn-group" style="flex-wrap:wrap;">
+            <button class="mini-btn primary" id="ytOpenDashBtn" title="Mở Dashboard quản lý YouTube toàn màn hình trên Tab mới">Mở Dashboard</button>
+            <button class="mini-btn" id="ytOpenStudioBtn" title="Mở YouTube Studio để đăng nhập kênh trước khi đăng">YouTube Studio</button>
+            <button class="mini-btn success" id="ytStartQueueBtn">Chạy</button>
+            <button class="mini-btn danger" id="ytStopQueueBtn">Dừng</button>
+          </div>
+        </div>
+
+        <div class="omni-card yt-form-grid">
+          <div class="omni-row">
+            <span class="omni-label" style="text-transform:uppercase;">Thêm video đăng tự động</span>
+            <span id="ytTitleCount" style="font-size:10.5px; color:#8b949e;">0/100</span>
+          </div>
+
+          <div class="yt-file-row">
+            <button class="mini-btn primary" id="ytPickVideosBtn">Chọn Video</button>
+            <div class="yt-file-path" id="ytVideoPathDisplay">Chưa chọn video (.mp4, .mov, .mkv...)</div>
+          </div>
+
+          <div class="yt-file-row">
+            <button class="mini-btn" id="ytPickThumbBtn">Thumbnail</button>
+            <div class="yt-file-path" id="ytThumbPathDisplay">Tùy chọn (.jpg, .png, .webp)</div>
+            <button class="mini-btn" id="ytClearThumbBtn" title="Bỏ thumbnail">&#215;</button>
+          </div>
+
+          <input class="omni-input" id="ytTitleInput" type="text" maxlength="100" placeholder="Tiêu đề video (để trống sẽ tự lấy tên file)" />
+          <textarea class="omni-textarea" id="ytDescInput" rows="3" maxlength="5000" placeholder="Mô tả video (hashtag, nội dung, link...)"></textarea>
+          <input class="omni-input" id="ytTagsInput" type="text" placeholder="Tags (phân cách bằng dấu phẩy: vd: ai, wildlife, shorts)" />
+
+          <div class="yt-two-col">
+            <div>
+              <div class="omni-label" style="margin-bottom:3px;">Hiển thị</div>
+              <select class="omni-select" id="ytVisibilitySelect" style="width:100%;">
+                <option value="private">Riêng tư (Private)</option>
+                <option value="unlisted">Không công khai (Unlisted)</option>
+                <option value="public">Công khai (Public)</option>
+                <option value="schedule">Hẹn giờ (Schedule)</option>
+              </select>
+            </div>
+            <div>
+              <div class="omni-label" style="margin-bottom:3px;">Trẻ em</div>
+              <select class="omni-select" id="ytKidsSelect" style="width:100%;">
+                <option value="false">Không dành cho trẻ em</option>
+                <option value="true">Có, dành cho trẻ em</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="yt-two-col" id="ytScheduleRow" style="display:none;">
+            <div>
+              <div class="omni-label" style="margin-bottom:3px;">Ngày đăng</div>
+              <input class="omni-input" id="ytScheduleDate" type="date" />
+            </div>
+            <div>
+              <div class="omni-label" style="margin-bottom:3px;">Giờ đăng</div>
+              <input class="omni-input" id="ytScheduleTime" type="time" value="18:00" />
+            </div>
+          </div>
+
+          <div class="yt-two-col">
+            <div>
+              <div class="omni-label" style="margin-bottom:3px;">AI Use</div>
+              <select class="omni-select" id="ytAiContentSelect" style="width:100%;">
+                <option value="no">No (Không AI)</option>
+                <option value="yes">Yes (Có AI)</option>
+                <option value="skip">Bỏ qua</option>
+              </select>
+            </div>
+            <div>
+              <div class="omni-label" style="margin-bottom:3px;">End Screen</div>
+              <select class="omni-select" id="ytEndScreenSelect" style="width:100%;">
+                <option value="auto_best">Tự chọn tốt nhất</option>
+                <option value="import_latest">Import video trước</option>
+                <option value="off">Tắt</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="yt-two-col">
+            <label class="omni-row" style="justify-content:flex-start; cursor:pointer; font-size:11.5px; color:#cbd5e1;">
+              <input type="checkbox" id="ytCardsCheck" checked />
+              <span>Cards đều timeline</span>
+            </label>
+            <div style="display:flex; gap:4px;">
+              <select class="omni-select" id="ytCardsCountSelect" style="width:58px;">
+                <option value="1">1</option>
+                <option value="2">2</option>
+                <option value="3" selected>3</option>
+                <option value="4">4</option>
+                <option value="5">5</option>
+              </select>
+              <select class="omni-select" id="ytCardsTypeSelect" style="flex:1;">
+                <option value="video">Video</option>
+                <option value="playlist">Playlist</option>
+                <option value="mix">Mix</option>
+              </select>
+            </div>
+          </div>
+
+          <label class="omni-row" style="justify-content:flex-start; cursor:pointer; font-size:11.5px; color:#cbd5e1;">
+            <input type="checkbox" id="ytAutoPublishCheck" checked />
+            <span>Tự động bấm Xuất bản / Lưu sau khi tải xong</span>
+          </label>
+
+          <div class="omni-row" style="justify-content:space-between;">
+            <span id="ytFormFeedback" style="font-size:11px; color:#68d391;"></span>
+            <div class="omni-btn-group">
+              <button class="mini-btn" id="ytAddQueueBtn">+ Hàng đợi</button>
+              <button class="mini-btn success" id="ytPostNowBtn">Đăng ngay</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="omni-row">
+          <span class="omni-label" style="text-transform:uppercase;">Hàng đợi (<span id="ytQueueCount">0</span>)</span>
+          <button class="mini-btn" id="ytClearFinishedBtn">Xóa mục xong</button>
+        </div>
+        <div id="ytQueueList" style="display:flex; flex-direction:column; gap:6px;"></div>
+
+        <div class="omni-row">
+          <span class="omni-label" style="text-transform:uppercase;">Nhật ký đăng YouTube</span>
+          <button class="mini-btn" id="ytClearLogsBtn">Xóa log</button>
+        </div>
+        <div class="log-box" id="ytLogBox" style="min-height:110px; max-height:160px;">Chưa có nhật ký.</div>
+      </div>
+
+      <!-- Tab 2: Integrated Apps (Embedded WebContentsView inside Sidebar) -->
+      <div class="omni-pane" id="omniPaneApps" style="padding:0; overflow:hidden;">
+        <div id="sidebarAppControls" style="padding:8px 10px; background:#141820; border-bottom:1px solid #262b33; display:flex; flex-direction:column; gap:6px;">
+          <div style="display:flex; gap:5px; align-items:center;">
+            <button class="mini-btn" id="sbAppBackBtn" title="Quay lại">&#8592;</button>
+            <button class="mini-btn" id="sbAppReloadBtn" title="Tải lại App">&#8635;</button>
+            <select class="omni-select" id="sbAppSelect" style="flex:1; padding:4px 6px;">
+              <option value="omniroute">OmniRoute Dashboard (:20128)</option>
+              <option value="https://gemini.google.com/app">Google Gemini</option>
+              <option value="https://chatgpt.com/">ChatGPT</option>
+              <option value="https://aistudio.google.com/">Google AI Studio</option>
+              <option value="https://chat.deepseek.com/">DeepSeek</option>
+              <option value="https://chat.qwen.ai/">Qwen</option>
+            </select>
+            <button class="mini-btn primary" id="sbAppPopoutBtn" title="Mở app này thành Tab lớn trên REV Browser">Ra Tab</button>
+          </div>
+          <div style="display:flex; gap:5px;">
+            <input class="omni-input" id="sbAppCustomUrl" type="text" placeholder="Hoặc nhập URL app nội bộ (vd: http://127.0.0.1:3000)..." style="padding:4px 8px; font-size:11.5px;" />
+            <button class="mini-btn" id="sbAppGoBtn">Mở</button>
+          </div>
+        </div>
+        <div style="flex:1; display:flex; align-items:center; justify-content:center; color:#64748b; font-size:12px;">
+          Đang hiển thị App tích hợp trong Sidebar...
+        </div>
+      </div>
+
+      <!-- Tab 3: Router Control & Logs -->
+      <div class="omni-pane" id="omniPaneRouter">
+        <div class="omni-card">
+          <div class="omni-row">
+            <span class="omni-label">Trạng thái</span>
+            <span class="omni-val" id="routerStatusVal">stopped</span>
+          </div>
+          <div class="omni-row">
+            <span class="omni-label">API Endpoint</span>
+            <span class="omni-val" id="routerApiVal">http://127.0.0.1:20128/v1</span>
+          </div>
+          <div class="omni-row">
+            <span class="omni-label">PID / Port</span>
+            <span class="omni-val" id="routerPidVal">- / 20128</span>
+          </div>
+          <div class="omni-btn-group">
+            <button class="mini-btn success" id="routerStartBtn">Start</button>
+            <button class="mini-btn danger" id="routerStopBtn">Stop</button>
+            <button class="mini-btn" id="routerRestartBtn">Restart</button>
+            <button class="mini-btn primary" id="routerDashBtn">Mở Web Dashboard</button>
+          </div>
+        </div>
+
+        <div class="omni-stats">
+          <div class="omni-stat-box">
+            <div class="omni-stat-num" id="statModelsCount">-</div>
+            <div class="omni-stat-lbl">Models</div>
+          </div>
+          <div class="omni-stat-box">
+            <div class="omni-stat-num" id="statProvidersCount">-</div>
+            <div class="omni-stat-lbl">Providers</div>
+          </div>
+          <div class="omni-stat-box">
+            <div class="omni-stat-num" id="statCombosCount">-</div>
+            <div class="omni-stat-lbl">Combos</div>
+          </div>
+        </div>
+
+        <div class="omni-row">
+          <span class="omni-label" style="text-transform:uppercase;">Server Logs</span>
+          <div class="omni-btn-group">
+            <button class="mini-btn" id="routerRefreshLogsBtn">Làm mới</button>
+            <button class="mini-btn" id="routerClearLogsBtn">Xóa log</button>
+          </div>
+        </div>
+        <div class="log-box" id="routerLogBox">Chưa có log.</div>
+      </div>
+
+      <!-- Tab 3: Models & Combos -->
+      <div class="omni-pane" id="omniPaneModels">
+        <div class="omni-row">
+          <input class="omni-input" id="modelsSearchInput" type="text" placeholder="Tìm model hoặc combo..." />
+          <button class="mini-btn" id="modelsReloadBtn">Tải lại</button>
+        </div>
+        <div id="modelsListBox" style="display:flex; flex-direction:column; gap:6px;"></div>
+      </div>
+
+      <!-- Tab 4: Embedded MCP Server -->
+      <div class="omni-pane" id="omniPaneMcp">
+        <div class="omni-card">
+          <div class="omni-row">
+            <span class="omni-label">Trạng thái</span>
+            <span class="omni-val" id="mcpStatusVal" style="color:#68d391;">running</span>
+          </div>
+          <div class="omni-row">
+            <span class="omni-label">MCP HTTP Endpoint</span>
+            <span class="omni-val" id="mcpEndpointVal">http://127.0.0.1:9334/mcp</span>
+          </div>
+          <div class="omni-row">
+            <span class="omni-label">Tools / Requests</span>
+            <span class="omni-val" id="mcpStatsVal">0 tools / 0 reqs</span>
+          </div>
+          <div class="omni-btn-group">
+            <button class="mini-btn primary" id="mcpCopyUrlBtn">Copy URL</button>
+            <button class="mini-btn" id="mcpCopyJsonBtn">Copy Config JSON</button>
+            <span id="mcpCopyFeedback" style="font-size:11px; color:#68d391; align-self:center;"></span>
+          </div>
+        </div>
+        <div class="omni-row">
+          <span class="omni-label" style="text-transform:uppercase;">Embedded MCP Tools</span>
+          <span class="omni-val" id="mcpToolsCountBadge">0</span>
+        </div>
+        <div id="mcpToolsListBox" style="display:flex; flex-direction:column; gap:6px;"></div>
+      </div>
+
+      <!-- Tab 5: Settings -->
+      <div class="omni-pane" id="omniPaneSettings">
+        <div class="omni-card">
+          <div>
+            <div class="omni-label" style="margin-bottom:4px;">Port OmniRoute</div>
+            <input class="omni-input" id="cfgPortInput" type="number" min="1" max="65535" value="20128" />
+          </div>
+          <div>
+            <div class="omni-label" style="margin-bottom:4px;">API Key (tùy chọn)</div>
+            <input class="omni-input" id="cfgApiKeyInput" type="password" placeholder="Để trống nếu không yêu cầu Bearer key" />
+          </div>
+          <div>
+            <div class="omni-label" style="margin-bottom:4px;">Model mặc định</div>
+            <input class="omni-input" id="cfgDefaultModelInput" type="text" placeholder="vd: gpt-4o hoặc combo/default" />
+          </div>
+          <label class="omni-row" style="justify-content:flex-start; cursor:pointer; font-size:12px;">
+            <input type="checkbox" id="cfgAutoStartInput" />
+            <span>Tự động khởi động OmniRoute cùng REV 2</span>
+          </label>
+          <div class="omni-row" style="justify-content:flex-end;">
+            <span id="cfgSaveStatus" style="font-size:11px; color:#68d391;"></span>
+            <button class="mini-btn primary" id="cfgSaveBtn">Lưu cấu hình</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <script src="renderer.js"></script>
+</body>
+</html>

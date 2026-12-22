@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <title>REV Gemini Bridge</title>
+  <style>
+    body {
+      width: 350px;
+      margin: 0;
+      padding: 14px;
+      background: #14161a;
+      color: #e6edf3;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 13px;
+    }
+    h3 { margin: 0 0 8px; font-size: 14px; color: #60a5fa; }
+    .card {
+      background: #1c2028;
+      border: 1px solid #2b313c;
+      border-radius: 8px;
+      padding: 10px;
+      margin-bottom: 10px;
+    }
+    .row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; gap: 6px; }
+    .label { color: #8b949e; }
+    .ok { color: #48bb78; font-weight: 600; }
+    .warn { color: #ecc94b; font-weight: 600; }
+    .err { color: #f87171; font-weight: 600; }
+    input, select, textarea {
+      width: 100%;
+      box-sizing: border-box;
+      background: #0f1115;
+      color: #e6edf3;
+      border: 1px solid #2b313c;
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 12px;
+    }
+    textarea {
+      height: 56px;
+      resize: vertical;
+      margin-bottom: 8px;
+    }
+    .grid2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    button {
+      width: 100%;
+      padding: 8px;
+      border: none;
+      border-radius: 6px;
+      background: #2563eb;
+      color: #fff;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    button:hover { background: #1d4ed8; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn-master { background: #1d4ed8; }
+    .btn-master:hover { background: #1e40af; }
+    .btn-sub { background: #0f766e; }
+    .btn-sub:hover { background: #115e59; }
+    .role-status {
+      font-size: 11px;
+      color: #cbd5e1;
+      margin-top: 6px;
+      min-height: 15px;
+    }
+    pre {
+      margin: 8px 0 0;
+      padding: 8px;
+      background: #0f1115;
+      border-radius: 6px;
+      font-size: 11px;
+      white-space: pre-wrap;
+      max-height: 130px;
+      overflow-y: auto;
+      color: #cbd5e1;
+    }
+  </style>
+</head>
+<body>
+  <h3>REV Gemini Web-to-API Bridge</h3>
+  <div class="card" id="statusCard">Đang kiểm tra trạng thái...</div>
+
+  <div class="card">
+    <div class="row" style="margin-bottom:8px;">
+      <strong style="color:#93c5fd;">Swarm Role (Tab hiện tại)</strong>
+      <label style="font-size:11px;color:#94a3b8;display:flex;align-items:center;gap:4px;cursor:pointer;">
+        <input id="chkMasterLoop" type="checkbox" style="width:auto;" checked /> Auto-wake
+      </label>
+    </div>
+    <div class="grid2">
+      <input id="subName" type="text" placeholder="Tên sub-agent (vd: sub-1)" value="sub-1" />
+      <select id="subRole">
+        <option value="qa">qa</option>
+        <option value="omniroute">omniroute</option>
+        <option value="rev-browser">rev-browser</option>
+        <option value="extension">extension</option>
+        <option value="general">general</option>
+      </select>
+    </div>
+    <div class="grid2" style="margin-bottom:0;">
+      <button id="btnSetMaster" class="btn-master">Set Master</button>
+      <button id="btnSetSub" class="btn-sub">Set Sub-Agent</button>
+    </div>
+    <div id="roleStatus" class="role-status"></div>
+  </div>
+
+  <div class="card">
+    <textarea id="promptBox" placeholder="Nhập prompt test nhanh tới tab Gemini...">Xin chào! Trả lời ngắn gọn 1 câu: REV Extension Bridge hoạt động tốt.</textarea>
+    <button id="btnTest">Gửi Test tới Tab Gemini</button>
+    <pre id="output">Chưa có kết quả test.</pre>
+  </div>
+
+  <div class="card">
+    <div class="row" style="margin-bottom:6px;">
+      <strong style="color:#93c5fd;">Console Log (Extension + Bridge)</strong>
+      <div style="display:flex;gap:4px;">
+        <button id="btnRefreshLogs" style="width:auto;padding:4px 8px;background:#334155;">Refresh</button>
+        <button id="btnClearLogs" style="width:auto;padding:4px 8px;background:#475569;">Clear</button>
+      </div>
+    </div>
+    <pre id="consoleLog" style="margin-top:0;max-height:150px;">Đang tải log...</pre>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

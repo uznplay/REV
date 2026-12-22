@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "REV Gemini Web-to-API Bridge",
+  "version": "1.0.0",
+  "description": "Biến tab Gemini Web đang mở thành OpenAI-compatible API local mà không cần xuất cookie.",
+  "permissions": ["tabs", "storage", "alarms", "scripting"],
+  "host_permissions": [
+    "https://gemini.google.com/*",
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://gemini.google.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "REV Gemini Bridge",
+    "default_popup": "popup.html"
+  }
+}

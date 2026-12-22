@@ -1,0 +1,29 @@
+﻿# Browser profiles, cookies, sessions & user data (NEVER COMMIT)
+REV/chrome-profile/
+REV/user-data/
+**/chrome-profile/
+**/user-data/
+**/Cookies*
+**/Login Data*
+**/Local Storage/
+**/Session Storage/
+**/IndexedDB/
+
+# Heavy external components, binaries & dependencies
+components/
+need adding/
+REV/node_modules/
+REV/dist/
+REV/tools/
+**/node_modules/
+
+# Logs, screenshots & secrets
+logs/
+.screenshots/
+*.log
+*.png
+*.jpg
+*.sqlite
+*.db
+.env
+.env.*

@@ -1,0 +1,1570 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>REV Auto YouTube Studio</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #09090b;
+      color: #fafafa;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      font-size: 13.5px;
+    }
+
+    /* Top summary strip — spacious & clear */
+    .control-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 12px 24px;
+      background: #0c0c0e;
+      border-bottom: 1px solid #27272a;
+      flex-shrink: 0;
+    }
+    .stats-strip {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      flex-wrap: wrap;
+    }
+    .state-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 600;
+      background: #18181b;
+      border: 1px solid #27272a;
+      color: #e4e4e7;
+    }
+    .state-pill.running {
+      border-color: #166534;
+      background: #052e16;
+      color: #4ade80;
+    }
+    .state-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #71717a;
+    }
+    .state-pill.running .state-dot {
+      background: #22c55e;
+      animation: pulse 1s infinite;
+    }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+    .metric {
+      font-size: 13px;
+      color: #a1a1aa;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .metric strong { color: #fafafa; font-weight: 700; }
+    .metric strong.state-green { color: #4ade80; }
+    .metric strong.state-red { color: #f87171; }
+
+    /* Monochrome buttons — ONLY state badges get green/red */
+    .btn-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .btn {
+      height: 36px;
+      padding: 0 14px;
+      border-radius: 7px;
+      border: 1px solid #27272a;
+      background: #18181b;
+      color: #fafafa;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background 0.12s, border-color 0.12s;
+    }
+    .btn:hover:not(:disabled) { background: #27272a; border-color: #3f3f46; }
+    .btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    .btn.solid { background: #fafafa; border-color: #fafafa; color: #09090b; }
+    .btn.solid:hover:not(:disabled) { background: #e4e4e7; border-color: #e4e4e7; }
+    .btn.lg { height: 42px; padding: 0 20px; font-size: 14px; }
+    .btn.sm { height: 30px; padding: 0 11px; font-size: 12px; }
+
+    /* 2-column spacious workspace */
+    .workspace {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 440px 1fr;
+      overflow: hidden;
+    }
+    .left-col {
+      border-right: 1px solid #27272a;
+      padding: 20px 22px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      background: #09090b;
+    }
+    .right-col {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      background: #09090b;
+    }
+
+    .step-block {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .step-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: #a1a1aa;
+      letter-spacing: 0.3px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .step-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: #27272a;
+      color: #fafafa;
+      font-size: 11px;
+      font-weight: 700;
+      margin-right: 7px;
+    }
+    .muted { font-size: 12px; color: #71717a; }
+
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field label { font-size: 12.5px; color: #d4d4d8; font-weight: 600; }
+    .input, .select, .textarea {
+      width: 100%;
+      background: #111113;
+      border: 1px solid #27272a;
+      border-radius: 7px;
+      color: #fafafa;
+      font-size: 13px;
+      padding: 9px 11px;
+      outline: none;
+      font-family: inherit;
+    }
+    .input:focus, .select:focus, .textarea:focus { border-color: #71717a; }
+    .textarea { resize: vertical; min-height: 70px; }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+    .file-row { display: flex; gap: 8px; align-items: center; }
+    .file-display {
+      flex: 1;
+      height: 36px;
+      line-height: 34px;
+      padding: 0 11px;
+      border-radius: 7px;
+      background: #111113;
+      border: 1px solid #27272a;
+      color: #a1a1aa;
+      font-size: 12.5px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .thumb-preview {
+      display: none;
+      align-items: center;
+      gap: 10px;
+      background: #111113;
+      border: 1px solid #27272a;
+      border-radius: 7px;
+      padding: 6px;
+    }
+    .thumb-preview.show { display: flex; }
+    .thumb-preview img {
+      width: 96px;
+      height: 54px;
+      object-fit: cover;
+      border-radius: 5px;
+      background: #18181b;
+    }
+
+    /* Collapsible advanced settings so beginners aren't overwhelmed */
+    details.advanced-box {
+      background: #111113;
+      border: 1px solid #27272a;
+      border-radius: 8px;
+      padding: 10px 14px;
+    }
+    details.advanced-box summary {
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+      color: #d4d4d8;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    details.advanced-box summary::-webkit-details-marker { display: none; }
+    details.advanced-box[open] summary { margin-bottom: 12px; color: #fafafa; }
+    .adv-inner { display: flex; flex-direction: column; gap: 12px; }
+
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      color: #e4e4e7;
+      cursor: pointer;
+    }
+    .check-row input { accent-color: #fafafa; width: 15px; height: 15px; }
+
+    .divider { height: 1px; background: #1f1f23; }
+    .feedback { font-size: 12.5px; min-height: 18px; font-weight: 600; }
+
+    /* Right column: Queue */
+    .queue-section {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      padding: 20px 24px;
+      gap: 14px;
+      overflow: hidden;
+    }
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .section-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: #fafafa;
+    }
+    .filter-bar {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .chip {
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 6px;
+      border: 1px solid #27272a;
+      background: #111113;
+      color: #a1a1aa;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .chip:hover { color: #fafafa; border-color: #3f3f46; }
+    .chip.active { background: #fafafa; border-color: #fafafa; color: #09090b; }
+
+    .job-list {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .empty-state {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: #71717a;
+      font-size: 13.5px;
+      gap: 6px;
+      padding: 36px;
+      text-align: center;
+      border: 1px dashed #27272a;
+      border-radius: 10px;
+    }
+    .job-card {
+      background: #111113;
+      border: 1px solid #27272a;
+      border-radius: 9px;
+      padding: 14px;
+      display: flex;
+      gap: 14px;
+      align-items: flex-start;
+    }
+    .job-thumb {
+      width: 112px;
+      height: 63px;
+      border-radius: 6px;
+      background: #18181b;
+      border: 1px solid #27272a;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #52525b;
+      font-size: 11px;
+      overflow: hidden;
+    }
+    .job-thumb img { width: 100%; height: 100%; object-fit: cover; }
+    .job-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+    .job-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .job-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: #fafafa;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* ONLY state badges get green / red */
+    .state-badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+      white-space: nowrap;
+      border: 1px solid #27272a;
+      background: #18181b;
+      color: #d4d4d8;
+    }
+    .state-badge.running { background: #052e16; border-color: #166534; color: #4ade80; }
+    .state-badge.done { background: #052e16; border-color: #15803d; color: #4ade80; }
+    .state-badge.error { background: #450a0a; border-color: #991b1b; color: #f87171; }
+    .state-badge.needs_verify { background: #450a0a; border-color: #991b1b; color: #fca5a5; }
+    .state-badge.cancelled { background: #18181b; border-color: #27272a; color: #71717a; }
+
+    .job-meta { font-size: 12.5px; color: #a1a1aa; line-height: 1.45; }
+    .job-err {
+      font-size: 12px;
+      color: #fca5a5;
+      background: #1f0a0a;
+      border: 1px solid #7f1d1d;
+      border-radius: 6px;
+      padding: 6px 10px;
+      word-break: break-word;
+    }
+    .job-link {
+      color: #e4e4e7;
+      font-size: 12.5px;
+      text-decoration: underline;
+      word-break: break-all;
+    }
+    .job-link:hover { color: #ffffff; }
+
+    /* Collapsible Activity Log at bottom right so screen stays ultra clean */
+    details.log-drawer {
+      border-top: 1px solid #27272a;
+      background: #0c0c0e;
+      padding: 10px 24px;
+      flex-shrink: 0;
+    }
+    details.log-drawer summary {
+      cursor: pointer;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #a1a1aa;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    details.log-drawer summary::-webkit-details-marker { display: none; }
+    .log-box {
+      margin-top: 8px;
+      height: 150px;
+      background: #09090b;
+      border: 1px solid #27272a;
+      border-radius: 6px;
+      padding: 10px 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      color: #a1a1aa;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      line-height: 1.45;
+    }
+
+    /* Full-page Kênh & Proxy View */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.75);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      padding: 20px;
+    }
+    .modal-backdrop.open { display: flex; }
+    body.view-accounts .control-bar,
+    body.view-accounts .workspace { display: none; }
+    body.view-accounts .modal-backdrop {
+      position: static;
+      display: flex;
+      background: #09090b;
+      padding: 28px 24px;
+      height: 100vh;
+      align-items: flex-start;
+      justify-content: center;
+      overflow-y: auto;
+    }
+    body.view-accounts #btnCloseAccounts { display: none; }
+
+    .modal {
+      width: 100%;
+      max-width: 920px;
+      background: #0c0c0e;
+      border: 1px solid #27272a;
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 18px 22px;
+      border-bottom: 1px solid #27272a;
+    }
+    .modal-body {
+      padding: 20px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .add-acc-box {
+      background: #111113;
+      border: 1px solid #27272a;
+      border-radius: 9px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .acc-card {
+      background: #111113;
+      border: 1px solid #27272a;
+      border-radius: 9px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .acc-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .acc-name {
+      font-size: 16px;
+      font-weight: 700;
+      color: #fafafa;
+    }
+    .acc-meta {
+      font-size: 12.5px;
+      color: #a1a1aa;
+      margin-top: 4px;
+    }
+    .acc-avatar {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      background: #18181b;
+      border: 1px solid #27272a;
+      flex-shrink: 0;
+      object-fit: cover;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #a1a1aa;
+      font-size: 16px;
+      font-weight: 700;
+      overflow: hidden;
+    }
+    .acc-avatar img { width: 100%; height: 100%; object-fit: cover; }
+    .choice-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .choice-btn {
+      background: #18181b;
+      border: 1px solid #27272a;
+      border-radius: 8px;
+      padding: 14px;
+      text-align: left;
+      cursor: pointer;
+      color: #fafafa;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      transition: border-color 0.12s, background 0.12s;
+    }
+    .choice-btn:hover { background: #27272a; border-color: #52525b; }
+    .choice-btn.active { border-color: #fafafa; background: #202024; }
+    .choice-title { font-size: 14px; font-weight: 700; }
+    .choice-desc { font-size: 12px; color: #a1a1aa; }
+    .sub-panel {
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      padding-top: 12px;
+      border-top: 1px solid #27272a;
+    }
+    .sub-panel.open { display: flex; }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #27272a; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #3f3f46; }
+  </style>
+</head>
+<body>
+  <!-- Clean Top Summary Bar -->
+  <div class="control-bar">
+    <div class="stats-strip">
+      <div class="state-pill" id="globalStatusPill">
+        <span class="state-dot"></span>
+        <span id="globalStatusText">Sẵn sàng</span>
+      </div>
+      <span class="metric">Đang chờ <strong id="kpiPending">0</strong></span>
+      <span class="metric">Đã đăng <strong class="state-green" id="kpiDone">0</strong></span>
+      <span class="metric">Lỗi <strong class="state-red" id="kpiError">0</strong></span>
+    </div>
+    <div class="btn-group">
+      <button class="btn solid" id="btnStartQueue">Bắt đầu đăng</button>
+      <button class="btn" id="btnStopQueue">Dừng</button>
+    </div>
+  </div>
+
+  <!-- Main 2-column Workspace -->
+  <div class="workspace">
+    <!-- Left: Ultra-simple 3-step Upload Form -->
+    <div class="left-col">
+      <!-- Step 1 -->
+      <div class="step-block">
+        <div class="step-label">
+          <span><span class="step-num">1</span>Chọn kênh &amp; video</span>
+        </div>
+        <div class="field">
+          <div class="file-row">
+            <select class="select" id="selectAccount" style="flex:1;"></select>
+            <button class="btn" id="btnManageAccountsInline">+ Kênh</button>
+          </div>
+        </div>
+        <div class="file-row">
+          <button class="btn solid" id="btnPickVideos">Chọn Video</button>
+          <div class="file-display" id="videoDisplay">Chưa chọn video nào</div>
+        </div>
+        <div class="file-row">
+          <button class="btn" id="btnPickThumb">Ảnh bìa</button>
+          <div class="file-display" id="thumbDisplay">Tùy chọn (tự động đổi ảnh cho chuẩn)</div>
+          <button class="btn" id="btnClearThumb" title="Bỏ ảnh">&#215;</button>
+        </div>
+        <div class="thumb-preview" id="thumbPreviewWrap">
+          <img id="thumbPreviewImg" alt="Ảnh bìa" />
+          <span class="muted" id="thumbPreviewName"></span>
+        </div>
+      </div>
+
+      <div class="divider"></div>
+
+      <!-- Step 2 -->
+      <div class="step-block">
+        <div class="step-label">
+          <span><span class="step-num">2</span>Nội dung video</span>
+          <span class="muted" id="titleCounter">0/100</span>
+        </div>
+        <input class="input" id="inputTitle" type="text" maxlength="100" placeholder="Tiêu đề (bỏ trống sẽ lấy tên file video)" />
+        <textarea class="textarea" id="inputDesc" maxlength="5000" placeholder="Mô tả ngắn về video..."></textarea>
+      </div>
+
+      <div class="divider"></div>
+
+      <!-- Step 3 -->
+      <div class="step-block">
+        <div class="step-label">
+          <span><span class="step-num">3</span>Khi nào đăng?</span>
+        </div>
+        <select class="select" id="selectVisibility">
+          <option value="private">Lưu riêng tư (Chỉ mình tôi xem)</option>
+          <option value="unlisted">Không công khai (Ai có link mới xem)</option>
+          <option value="public">Công khai ngay (Mọi người xem)</option>
+          <option value="schedule">Hẹn giờ đăng tự động</option>
+        </select>
+        <div class="two-col" id="scheduleFields" style="display:none;">
+          <input class="input" id="inputDate" type="date" />
+          <input class="input" id="inputTime" type="time" value="18:00" />
+        </div>
+      </div>
+
+      <!-- Collapsed Advanced Settings (Smart Defaults Already Set!) -->
+      <details class="advanced-box">
+        <summary>
+          <span>Cài đặt nâng cao (đã chọn sẵn tối ưu)</span>
+          <span class="muted">Mở &#9662;</span>
+        </summary>
+        <div class="adv-inner">
+          <div class="field">
+            <label>Từ khóa tìm kiếm (Tags)</label>
+            <input class="input" id="inputTags" type="text" placeholder="Cách nhau bằng dấu phẩy..." />
+          </div>
+          <div class="two-col">
+            <div class="field">
+              <label>Có dành cho trẻ em?</label>
+              <select class="select" id="selectKids">
+                <option value="false">Không</option>
+                <option value="true">Có</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Dùng AI tạo cảnh thật?</label>
+              <select class="select" id="selectAiContent">
+                <option value="no">Không</option>
+                <option value="yes">Có</option>
+                <option value="skip">Bỏ qua</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label>Màn hình kết thúc (cuối video)</label>
+            <select class="select" id="selectEndScreen">
+              <option value="auto_best">Tự động chọn mẫu đẹp nhất</option>
+              <option value="import_latest">Lấy giống video trước</option>
+              <option value="off">Không thêm</option>
+            </select>
+          </div>
+          <label class="check-row">
+            <input type="checkbox" id="checkCardsEnabled" checked />
+            <span>Tự gắn thẻ gợi ý rải đều trong video</span>
+          </label>
+          <div class="two-col" id="cardsOptionsRow">
+            <select class="select" id="selectCardsCount">
+              <option value="1">1 thẻ</option>
+              <option value="2">2 thẻ</option>
+              <option value="3" selected>3 thẻ</option>
+              <option value="4">4 thẻ</option>
+              <option value="5">5 thẻ</option>
+            </select>
+            <select class="select" id="selectCardsType">
+              <option value="video">Gợi ý Video khác</option>
+              <option value="playlist">Gợi ý Danh sách phát</option>
+              <option value="mix">Cả Video &amp; Danh sách phát</option>
+            </select>
+          </div>
+          <label class="check-row">
+            <input type="checkbox" id="checkAutoPublish" checked />
+            <span>Tự động bấm Hoàn tất / Xuất bản</span>
+          </label>
+        </div>
+      </details>
+
+      <div class="feedback" id="formFeedback"></div>
+
+      <div style="display:flex; gap:10px;">
+        <button class="btn lg" id="btnAddQueue" style="flex:1;">+ Lưu chờ</button>
+        <button class="btn lg solid" id="btnPostNow" style="flex:1.4;">Đăng ngay</button>
+      </div>
+    </div>
+
+    <!-- Right: Simple Video Queue & History -->
+    <div class="right-col">
+      <div class="queue-section">
+        <div class="section-head">
+          <span class="section-title">Danh sách video</span>
+          <button class="btn sm" id="btnClearFinished">Dọn mục đã xong</button>
+        </div>
+
+        <div class="filter-bar">
+          <input class="input" id="searchInput" type="text" placeholder="Tìm video..." style="flex:1; min-width:160px; height:30px; padding:0 11px;" />
+          <button class="chip active" data-filter="all">Tất cả</button>
+          <button class="chip" data-filter="pending">Đang chờ</button>
+          <button class="chip" data-filter="running">Đang đăng</button>
+          <button class="chip" data-filter="done">Đã đăng</button>
+          <button class="chip" data-filter="error">Lỗi</button>
+        </div>
+
+        <div class="job-list" id="jobList"></div>
+      </div>
+
+      <details class="log-drawer">
+        <summary>
+          <span>Xem chi tiết quá trình đăng (nhật ký)</span>
+          <span class="muted">Bấm để mở &#9652;</span>
+        </summary>
+        <div style="display:flex; justify-content:flex-end; margin-top:8px;">
+          <button class="btn sm" id="btnClearLogs">Xóa nhật ký</button>
+        </div>
+        <div class="log-box" id="logBox">Chưa có hoạt động nào.</div>
+      </details>
+    </div>
+  </div>
+
+  <!-- Dedicated Simple Page: Kênh & Proxy -->
+  <div class="modal-backdrop" id="accountsModal">
+    <div class="modal">
+      <div class="modal-head">
+        <div>
+          <div class="section-title">Kênh YouTube của bạn</div>
+          <div class="muted" style="margin-top:3px;">Đăng nhập mỗi kênh 1 lần, phần mềm tự lưu riêng để không bao giờ phải đăng xuất.</div>
+        </div>
+        <button class="btn sm" id="btnCloseAccounts">Đóng</button>
+      </div>
+      <div class="modal-body">
+        <div class="add-acc-box">
+          <div class="section-head">
+            <div>
+              <div style="font-size:14px; font-weight:700; color:#fafafa;">Thêm kênh mới</div>
+              <div class="muted" style="margin-top:2px;">Tên kênh và ảnh đại diện sẽ tự lấy từ YouTube, không cần đặt tay.</div>
+            </div>
+            <button class="btn solid" id="btnToggleAddFlow">+ Thêm kênh</button>
+          </div>
+
+          <div id="addFlowPanel" style="display:none; flex-direction:column; gap:12px; padding-top:10px; border-top:1px solid #27272a;">
+            <div class="muted" style="font-weight:600; color:#e4e4e7;">Bạn muốn thêm kênh bằng cách nào?</div>
+            <div class="choice-grid">
+              <button class="choice-btn" id="pickAddLogin">
+                <span class="choice-title">Đăng nhập Google</span>
+                <span class="choice-desc">Mở trang YouTube để đăng nhập bình thường 1 lần</span>
+              </button>
+              <button class="choice-btn" id="pickAddCookie">
+                <span class="choice-title">Dán Cookie</span>
+                <span class="choice-desc">Không cần gõ mật khẩu, dán cookie là vào luôn</span>
+              </button>
+            </div>
+
+            <div id="addMethodFields" style="display:none; flex-direction:column; gap:10px;">
+              <input class="input" id="newAccProxy" type="text" placeholder="Proxy nếu có (bỏ trống = dùng mạng máy)" />
+              <textarea class="textarea" id="newAccCookie" rows="3" style="display:none;" placeholder="Dán Cookie YouTube/Google vào đây..."></textarea>
+              <div class="section-head">
+                <span class="feedback" id="accFeedback"></span>
+                <div class="btn-group">
+                  <button class="btn sm" id="btnCancelAddFlow">Hủy</button>
+                  <button class="btn solid" id="btnConfirmAddAccount">Tiếp tục</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <span class="feedback" id="accFeedbackTop" style="display:none;"></span>
+        </div>
+
+        <div id="accountsList" style="display:flex; flex-direction:column; gap:12px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let selectedVideos = [];
+    let selectedThumb = '';
+    let activeFilter = 'all';
+    let lastState = null;
+
+    const $ = (id) => document.getElementById(id);
+
+    async function api(path, opts = {}) {
+      const res = await fetch(path, {
+        headers: { 'Content-Type': 'application/json' },
+        ...opts,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      return data;
+    }
+
+    function setFeedback(msg, isError = false) {
+      const el = $('formFeedback');
+      el.textContent = msg;
+      el.style.color = isError ? '#f87171' : '#4ade80';
+      if (msg) setTimeout(() => { if (el.textContent === msg) el.textContent = ''; }, 4000);
+    }
+
+    function statusLabel(s) {
+      return ({
+        pending: 'Đang chờ',
+        running: 'Đang đăng',
+        done: 'Đã đăng',
+        ready_for_review: 'Chờ duyệt',
+        needs_verify: 'Cần xác minh',
+        error: 'Bị lỗi',
+        cancelled: 'Đã dừng',
+      })[s] || s;
+    }
+
+    function visLabel(v, date, time) {
+      if (v === 'schedule' && date) return `Hẹn giờ ${date}${time ? ' ' + time : ''}`;
+      return ({
+        private: 'Riêng tư',
+        unlisted: 'Không công khai',
+        public: 'Công khai',
+        schedule: 'Hẹn giờ',
+      })[v] || v;
+    }
+
+    function render(state) {
+      lastState = state;
+      const jobs = Array.isArray(state.jobs) ? state.jobs : [];
+      const logs = Array.isArray(state.logs) ? state.logs : [];
+
+      const pending = jobs.filter((j) => j.status === 'pending').length;
+      const running = jobs.filter((j) => j.status === 'running').length;
+      const done = jobs.filter((j) => j.status === 'done' || j.status === 'ready_for_review').length;
+      const errCount = jobs.filter((j) => j.status === 'error').length;
+
+      $('kpiPending').textContent = String(pending + running);
+      $('kpiDone').textContent = String(done);
+      $('kpiError').textContent = String(errCount);
+
+      const pill = $('globalStatusPill');
+      pill.classList.toggle('running', Boolean(state.running));
+      $('globalStatusText').textContent = state.running
+        ? (state.stopRequested ? 'Đang dừng...' : 'Đang đăng video...')
+        : 'Sẵn sàng';
+
+      $('btnStartQueue').disabled = Boolean(state.running) || pending === 0;
+      $('btnStopQueue').disabled = !state.running;
+
+      const q = $('searchInput').value.trim().toLowerCase();
+      const filtered = jobs.filter((j) => {
+        if (activeFilter !== 'all') {
+          if (activeFilter === 'done') {
+            if (j.status !== 'done' && j.status !== 'ready_for_review') return false;
+          } else if (j.status !== activeFilter) {
+            return false;
+          }
+        }
+        if (q) {
+          const hay = `${j.title || ''} ${j.fileName || ''} ${j.accountName || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      const listEl = $('jobList');
+      listEl.innerHTML = '';
+      if (!filtered.length) {
+        listEl.innerHTML = '<div class="empty-state"><strong>Chưa có video nào ở đây</strong><span>Chọn video bên trái rồi bấm “Đăng ngay” để bắt đầu.</span></div>';
+      } else {
+        for (const job of filtered) {
+          const card = document.createElement('div');
+          card.className = 'job-card';
+
+          const thumbWrap = document.createElement('div');
+          thumbWrap.className = 'job-thumb';
+          if (job.thumbnailPath) {
+            const img = document.createElement('img');
+            img.src = `/api/youtube/thumb?path=${encodeURIComponent(job.thumbnailPath)}`;
+            img.alt = 'Ảnh bìa';
+            thumbWrap.appendChild(img);
+          } else {
+            thumbWrap.textContent = 'Không ảnh';
+          }
+          card.appendChild(thumbWrap);
+
+          const main = document.createElement('div');
+          main.className = 'job-main';
+
+          const head = document.createElement('div');
+          head.className = 'job-head';
+          const title = document.createElement('div');
+          title.className = 'job-title';
+          title.title = job.title;
+          title.textContent = job.title;
+          const badge = document.createElement('span');
+          badge.className = `state-badge ${job.status || 'pending'}`;
+          badge.textContent = statusLabel(job.status);
+          head.appendChild(title);
+          head.appendChild(badge);
+          main.appendChild(head);
+
+          const meta = document.createElement('div');
+          meta.className = 'job-meta';
+          const chName = job.accountName ? `${job.accountName} · ` : '';
+          meta.textContent = `${chName}${visLabel(job.visibility, job.scheduleDate, job.scheduleTime)}${job.step ? ` · ${job.step}` : ''}`;
+          main.appendChild(meta);
+
+          if (job.videoUrl) {
+            const a = document.createElement('a');
+            a.className = 'job-link';
+            a.href = '#';
+            a.textContent = 'Mở video trên YouTube';
+            a.onclick = (e) => {
+              e.preventDefault();
+              api('/api/youtube/open-url', {
+                method: 'POST',
+                body: JSON.stringify({
+                  url: job.videoUrl,
+                  accountId: job.accountId || 'default',
+                  title: job.title || 'YouTube Preview',
+                }),
+              }).catch((err) => setFeedback(err.message, true));
+            };
+            main.appendChild(a);
+          }
+
+          if (job.youtubeState) {
+            const ys = job.youtubeState;
+            const stEl = document.createElement('div');
+            stEl.className = 'job-meta';
+            stEl.style.color = ys.deleted ? '#f87171' : '#d4d4d8';
+            stEl.textContent = ys.deleted
+              ? 'Trên YouTube: Video đã bị xóa / không tồn tại'
+              : `Trên YouTube: ${ys.visibility || '?'} · Bản quyền/Hạn chế: ${ys.restrictions === 'None' ? 'Không có' : (ys.restrictions || '?')}`;
+            main.appendChild(stEl);
+          }
+
+          if (job.error) {
+            const errEl = document.createElement('div');
+            errEl.className = 'job-err';
+            errEl.textContent = job.error;
+            main.appendChild(errEl);
+          }
+
+          const actions = document.createElement('div');
+          actions.className = 'btn-group';
+          if (job.status === 'error' || job.status === 'cancelled' || job.status === 'needs_verify') {
+            const retryBtn = document.createElement('button');
+            retryBtn.className = 'btn sm solid';
+            retryBtn.textContent = 'Thử lại';
+            retryBtn.onclick = () => api('/api/youtube/action', { method: 'POST', body: JSON.stringify({ action: 'retry', jobId: job.id }) }).then(render);
+            actions.appendChild(retryBtn);
+          }
+          if (job.videoUrl && job.status !== 'running') {
+            const checkBtn = document.createElement('button');
+            checkBtn.className = 'btn sm';
+            checkBtn.textContent = 'Kiểm tra lại';
+            checkBtn.onclick = () => {
+              checkBtn.disabled = true;
+              checkBtn.textContent = 'Đang xem...';
+              api('/api/youtube/action', { method: 'POST', body: JSON.stringify({ action: 'check_state', jobId: job.id }) })
+                .then(render)
+                .catch((e) => setFeedback(e.message, true))
+                .finally(() => { checkBtn.disabled = false; checkBtn.textContent = 'Kiểm tra lại'; });
+            };
+            actions.appendChild(checkBtn);
+          }
+          const cloneBtn = document.createElement('button');
+          cloneBtn.className = 'btn sm';
+          cloneBtn.textContent = 'Dùng lại mẫu này';
+          cloneBtn.onclick = () => {
+            selectedVideos = [job.videoPath];
+            $('videoDisplay').textContent = job.fileName || job.videoPath;
+            $('inputTitle').value = job.title || '';
+            $('titleCounter').textContent = `${$('inputTitle').value.length}/100`;
+            $('inputDesc').value = job.description || '';
+            $('inputTags').value = (job.tags || []).join(', ');
+            $('selectVisibility').value = job.visibility || 'private';
+            $('scheduleFields').style.display = job.visibility === 'schedule' ? 'grid' : 'none';
+            $('inputDate').value = job.scheduleDate || '';
+            $('inputTime').value = job.scheduleTime || '18:00';
+            $('selectKids').value = job.madeForKids ? 'true' : 'false';
+            $('selectAiContent').value = job.aiContent || 'no';
+            $('selectEndScreen').value = job.endScreenMode || 'auto_best';
+            $('checkCardsEnabled').checked = job.cardsEnabled !== false;
+            $('cardsOptionsRow').style.display = $('checkCardsEnabled').checked ? 'grid' : 'none';
+            $('selectCardsCount').value = String(job.cardsCount || 3);
+            $('selectCardsType').value = job.cardsType || 'video';
+            $('checkAutoPublish').checked = job.autoPublish !== false;
+            setThumb(job.thumbnailPath || '');
+            setFeedback('Đã nạp lại thông tin lên bên trái.');
+          };
+          actions.appendChild(cloneBtn);
+
+          if (job.status !== 'running') {
+            const rmBtn = document.createElement('button');
+            rmBtn.className = 'btn sm';
+            rmBtn.textContent = 'Xóa';
+            rmBtn.onclick = () => api('/api/youtube/action', { method: 'POST', body: JSON.stringify({ action: 'remove', jobId: job.id }) }).then(render);
+            actions.appendChild(rmBtn);
+          }
+          main.appendChild(actions);
+
+          card.appendChild(main);
+          listEl.appendChild(card);
+        }
+      }
+
+      const logEl = $('logBox');
+      if (!logs.length) {
+        logEl.textContent = 'Chưa có hoạt động nào.';
+      } else {
+        const atBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 40;
+        logEl.textContent = logs
+          .map((l) => `[${(l.ts || '').slice(11, 19)}] ${l.message}`)
+          .join('\n');
+        if (atBottom) logEl.scrollTop = logEl.scrollHeight;
+      }
+    }
+
+    function setThumb(filePath) {
+      selectedThumb = filePath || '';
+      if (selectedThumb) {
+        const name = selectedThumb.split(/[\\/]/).pop();
+        $('thumbDisplay').textContent = name;
+        $('thumbPreviewName').textContent = name;
+        $('thumbPreviewImg').src = `/api/youtube/thumb?path=${encodeURIComponent(selectedThumb)}`;
+        $('thumbPreviewWrap').classList.add('show');
+      } else {
+        $('thumbDisplay').textContent = 'Tùy chọn (tự động đổi ảnh cho chuẩn)';
+        $('thumbPreviewWrap').classList.remove('show');
+      }
+    }
+
+    $('inputTitle').addEventListener('input', () => {
+      $('titleCounter').textContent = `${$('inputTitle').value.length}/100`;
+    });
+
+    $('selectVisibility').addEventListener('change', () => {
+      $('scheduleFields').style.display = $('selectVisibility').value === 'schedule' ? 'grid' : 'none';
+    });
+
+    $('checkCardsEnabled').addEventListener('change', () => {
+      $('cardsOptionsRow').style.display = $('checkCardsEnabled').checked ? 'grid' : 'none';
+    });
+
+    $('btnPickVideos').addEventListener('click', async () => {
+      try {
+        const { files } = await api('/api/youtube/pick-videos', { method: 'POST' });
+        if (!files || !files.length) return;
+        selectedVideos = files;
+        if (files.length === 1) {
+          const name = files[0].split(/[\\/]/).pop();
+          $('videoDisplay').textContent = name;
+          if (!$('inputTitle').value.trim()) {
+            $('inputTitle').value = name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim().slice(0, 100);
+            $('titleCounter').textContent = `${$('inputTitle').value.length}/100`;
+          }
+        } else {
+          $('videoDisplay').textContent = `Đã chọn ${files.length} video`;
+        }
+      } catch (err) {
+        setFeedback(err.message, true);
+      }
+    });
+
+    $('btnPickThumb').addEventListener('click', async () => {
+      try {
+        const { file } = await api('/api/youtube/pick-thumbnail', { method: 'POST' });
+        if (file) setThumb(file);
+      } catch (err) {
+        setFeedback(err.message, true);
+      }
+    });
+
+    $('btnClearThumb').addEventListener('click', () => setThumb(''));
+
+    async function submitJobs(startImmediately) {
+      if (!selectedVideos.length) return setFeedback('Bạn chưa chọn file video!', true);
+      const visibility = $('selectVisibility').value;
+      if (visibility === 'schedule' && !$('inputDate').value) {
+        return setFeedback('Bạn chưa chọn ngày hẹn giờ!', true);
+      }
+      try {
+        let state = null;
+        for (let i = 0; i < selectedVideos.length; i++) {
+          const res = await api('/api/youtube/enqueue', {
+            method: 'POST',
+            body: JSON.stringify({
+              accountId: $('selectAccount').value || 'default',
+              videoPath: selectedVideos[i],
+              thumbnailPath: selectedThumb,
+              title: selectedVideos.length === 1 ? $('inputTitle').value.trim() : '',
+              description: $('inputDesc').value.trim(),
+              tags: $('inputTags').value.trim(),
+              madeForKids: $('selectKids').value === 'true',
+              aiContent: $('selectAiContent').value,
+              endScreenMode: $('selectEndScreen').value,
+              cardsEnabled: $('checkCardsEnabled').checked,
+              cardsCount: Number($('selectCardsCount').value) || 3,
+              cardsType: $('selectCardsType').value,
+              visibility,
+              scheduleDate: $('inputDate').value,
+              scheduleTime: $('inputTime').value,
+              autoPublish: $('checkAutoPublish').checked,
+              startImmediately: startImmediately && i === selectedVideos.length - 1,
+              prepend: startImmediately && selectedVideos.length === 1,
+            }),
+          });
+          state = res.state;
+        }
+        const n = selectedVideos.length;
+        selectedVideos = [];
+        $('videoDisplay').textContent = 'Chưa chọn video nào';
+        $('inputTitle').value = '';
+        $('titleCounter').textContent = '0/100';
+        if (state) render(state);
+        setFeedback(startImmediately ? `Đang đăng ${n} video...` : `Đã lưu ${n} video vào danh sách chờ!`);
+      } catch (err) {
+        setFeedback(err.message, true);
+      }
+    }
+
+    $('btnAddQueue').addEventListener('click', () => submitJobs(false));
+    $('btnPostNow').addEventListener('click', () => submitJobs(true));
+    $('btnStartQueue').addEventListener('click', () => api('/api/youtube/action', { method: 'POST', body: JSON.stringify({ action: 'start' }) }).then(render));
+    $('btnStopQueue').addEventListener('click', () => api('/api/youtube/action', { method: 'POST', body: JSON.stringify({ action: 'stop' }) }).then(render));
+    $('btnClearFinished').addEventListener('click', () => api('/api/youtube/action', { method: 'POST', body: JSON.stringify({ action: 'clear_finished' }) }).then(render));
+    $('btnClearLogs').addEventListener('click', () => api('/api/youtube/action', { method: 'POST', body: JSON.stringify({ action: 'clear_logs' }) }).then(render));
+
+    // ---------------- Simple Channel & Proxy Manager ----------------
+    let cachedAccounts = [];
+
+    function setAccFeedback(msg, isError = false) {
+      const el = $('accFeedback');
+      el.textContent = msg;
+      el.style.color = isError ? '#f87171' : '#4ade80';
+      if (msg) setTimeout(() => { if (el.textContent === msg) el.textContent = ''; }, 4500);
+    }
+
+    function renderAccounts(accounts) {
+      cachedAccounts = Array.isArray(accounts) ? accounts : [];
+      const sel = $('selectAccount');
+      const prev = sel.value || 'default';
+      sel.innerHTML = '';
+      for (const a of cachedAccounts) {
+        const opt = document.createElement('option');
+        opt.value = a.id;
+        opt.textContent = a.channelName || a.name;
+        sel.appendChild(opt);
+      }
+      if (cachedAccounts.some((a) => a.id === prev)) sel.value = prev;
+
+      const listEl = $('accountsList');
+      listEl.innerHTML = '';
+
+      // Detect duplicate IPs across accounts and warn gently
+      const ipCounts = {};
+      for (const acc of cachedAccounts) {
+        if (acc.proxyStatus?.ok && acc.proxyStatus.ip) {
+          ipCounts[acc.proxyStatus.ip] = (ipCounts[acc.proxyStatus.ip] || 0) + 1;
+        }
+      }
+
+      for (const a of cachedAccounts) {
+        const card = document.createElement('div');
+        card.className = 'acc-card';
+
+        const top = document.createElement('div');
+        top.className = 'acc-top';
+
+        // Real YouTube Channel Avatar
+        const avatarWrap = document.createElement('div');
+        avatarWrap.className = 'acc-avatar';
+        if (a.channelAvatar) {
+          const avImg = document.createElement('img');
+          avImg.src = a.channelAvatar;
+          avImg.alt = a.channelName || a.name;
+          avatarWrap.appendChild(avImg);
+        } else {
+          avatarWrap.textContent = ((a.channelName || a.name || 'Y').trim().charAt(0) || 'Y').toUpperCase();
+        }
+        top.appendChild(avatarWrap);
+
+        const info = document.createElement('div');
+        info.style.flex = '1';
+        info.style.minWidth = '200px';
+
+        const nameRow = document.createElement('div');
+        nameRow.style.display = 'flex';
+        nameRow.style.alignItems = 'center';
+        nameRow.style.gap = '10px';
+        nameRow.style.flexWrap = 'wrap';
+
+        const nameEl = document.createElement('div');
+        nameEl.className = 'acc-name';
+        nameEl.textContent = a.channelName || a.name;
+        nameRow.appendChild(nameEl);
+
+        // Login status badge (green/red ONLY for real state)
+        const loginBadge = document.createElement('span');
+        if (a.loginStatus === 'ok') {
+          loginBadge.className = 'state-badge done';
+          loginBadge.textContent = 'Đã đăng nhập';
+        } else if (a.loginStatus === 'logged_out') {
+          loginBadge.className = 'state-badge error';
+          loginBadge.textContent = 'Cần đăng nhập';
+        } else {
+          loginBadge.className = 'state-badge';
+          loginBadge.textContent = 'Chưa kiểm tra TK';
+        }
+        nameRow.appendChild(loginBadge);
+
+        const psBadge = document.createElement('span');
+        if (a.proxyStatus) {
+          const isDupIp = a.proxyStatus.ok && a.proxyStatus.ip && (ipCounts[a.proxyStatus.ip] || 0) > 1;
+          psBadge.className = `state-badge ${a.proxyStatus.ok ? (isDupIp ? '' : 'done') : 'error'}`;
+          psBadge.textContent = a.proxyStatus.ok
+            ? `Mạng tốt · IP ${a.proxyStatus.ip}${isDupIp ? ' (Trùng IP)' : ''}`
+            : `Mạng lỗi · ${a.proxyStatus.error || 'Không kết nối'}`;
+          if (isDupIp) {
+            psBadge.title = 'Có nhiều kênh đang dùng chung IP này — nên gắn Proxy riêng để tách biệt tốt hơn.';
+          }
+        } else {
+          psBadge.className = 'state-badge';
+          psBadge.textContent = 'Chưa kiểm tra mạng';
+        }
+        nameRow.appendChild(psBadge);
+
+        const metaEl = document.createElement('div');
+        metaEl.className = 'acc-meta';
+        const netText = (!a.proxySummary || a.proxySummary === 'Direct')
+          ? 'Dùng mạng trực tiếp của máy'
+          : `Đang đi qua Proxy: ${a.proxySummary}`;
+        const loginText = a.authType === 'cookie' ? 'Đã nạp Cookie' : 'Đăng nhập bằng trình duyệt';
+        metaEl.textContent = `${netText} · ${loginText}`;
+
+        info.appendChild(nameRow);
+        info.appendChild(metaEl);
+
+        const actions = document.createElement('div');
+        actions.className = 'btn-group';
+
+        const loginBtn = document.createElement('button');
+        loginBtn.className = 'btn sm solid';
+        loginBtn.textContent = 'Mở kênh';
+        loginBtn.onclick = async () => {
+          await api('/api/youtube/accounts/open', { method: 'POST', body: JSON.stringify({ id: a.id }) });
+          $('accountsModal').classList.remove('open');
+        };
+        actions.appendChild(loginBtn);
+
+        const checkBtn = document.createElement('button');
+        checkBtn.className = 'btn sm';
+        checkBtn.textContent = 'Recheck';
+        checkBtn.title = 'Kiểm tra lại cả mạng/Proxy, đăng nhập YouTube, tên/avatar và các kênh phụ';
+        checkBtn.onclick = async () => {
+          checkBtn.disabled = true;
+          checkBtn.textContent = 'Đang check...';
+          try {
+            const res = await api('/api/youtube/accounts/recheck', { method: 'POST', body: JSON.stringify({ id: a.id }) });
+            renderAccounts(res.accounts);
+            if (res.loginStatus === 'ok') {
+              const chCount = (res.accounts.find((x) => x.id === a.id)?.managedChannels || []).length;
+              setAccFeedback(`OK — "${res.info?.channelName || a.name}"${chCount > 1 ? ` (tìm thấy ${chCount} kênh chung tài khoản Google)` : ''}`);
+            } else {
+              setAccFeedback(res.error || 'Tài khoản chưa đăng nhập YouTube.', true);
+            }
+          } catch (err) {
+            setAccFeedback(err.message, true);
+          } finally {
+            checkBtn.disabled = false;
+            checkBtn.textContent = 'Recheck';
+          }
+        };
+        actions.appendChild(checkBtn);
+
+        const moreBtn = document.createElement('button');
+        moreBtn.className = 'btn sm';
+        moreBtn.textContent = 'Cài thêm ▾';
+        actions.appendChild(moreBtn);
+
+        top.appendChild(info);
+        top.appendChild(actions);
+        card.appendChild(top);
+
+        // Collapsible "Cài thêm" panel so main card stays super clean & easy to read
+        const morePanel = document.createElement('div');
+        morePanel.className = 'sub-panel';
+
+        const row1 = document.createElement('div');
+        row1.className = 'btn-group';
+
+        const syncBtn = document.createElement('button');
+        syncBtn.className = 'btn sm';
+        syncBtn.textContent = 'Cập nhật lại tên kênh từ YouTube';
+        syncBtn.onclick = async () => {
+          syncBtn.disabled = true;
+          syncBtn.textContent = 'Đang lấy tên...';
+          try {
+            const res = await api('/api/youtube/accounts/sync-channel', { method: 'POST', body: JSON.stringify({ id: a.id }) });
+            renderAccounts(res.accounts);
+            setAccFeedback(`Đã cập nhật tên kênh: ${res.info.channelName || a.name}`);
+          } catch (err) {
+            setAccFeedback(err.message, true);
+          } finally {
+            syncBtn.disabled = false;
+            syncBtn.textContent = 'Cập nhật lại tên kênh từ YouTube';
+          }
+        };
+        row1.appendChild(syncBtn);
+
+        if (a.id !== 'default') {
+          const rmBtn = document.createElement('button');
+          rmBtn.className = 'btn sm';
+          rmBtn.textContent = 'Xóa kênh này';
+          rmBtn.onclick = async () => {
+            try {
+              const res = await api('/api/youtube/accounts/remove', { method: 'POST', body: JSON.stringify({ id: a.id }) });
+              renderAccounts(res.accounts);
+              setAccFeedback('Đã xóa kênh.');
+            } catch (err) {
+              setAccFeedback(err.message, true);
+            }
+          };
+          row1.appendChild(rmBtn);
+        }
+        morePanel.appendChild(row1);
+
+        // Proxy input
+        const pLabel = document.createElement('div');
+        pLabel.className = 'muted';
+        pLabel.textContent = 'Proxy riêng cho kênh này (để trống nếu muốn dùng mạng máy):';
+        const pRow = document.createElement('div');
+        pRow.className = 'file-row';
+        const pInp = document.createElement('input');
+        pInp.className = 'input';
+        pInp.type = 'text';
+        pInp.value = a.proxy || '';
+        pInp.placeholder = 'Ví dụ: 1.2.3.4:8080 hoặc 1.2.3.4:8080:user:pass';
+        const pSave = document.createElement('button');
+        pSave.className = 'btn sm solid';
+        pSave.textContent = 'Lưu Proxy';
+        pSave.onclick = async () => {
+          try {
+            const res = await api('/api/youtube/accounts/update', { method: 'POST', body: JSON.stringify({ id: a.id, proxy: pInp.value.trim() }) });
+            renderAccounts(res.accounts);
+            setAccFeedback('Đã lưu Proxy mới.');
+          } catch (err) {
+            setAccFeedback(err.message, true);
+          }
+        };
+        pRow.appendChild(pInp);
+        pRow.appendChild(pSave);
+        morePanel.appendChild(pLabel);
+        morePanel.appendChild(pRow);
+
+        // Cookie import
+        const cLabel = document.createElement('div');
+        cLabel.className = 'muted';
+        cLabel.textContent = 'Hoặc dán Cookie để đăng nhập không cần gõ mật khẩu:';
+        const ta = document.createElement('textarea');
+        ta.className = 'textarea';
+        ta.rows = 2;
+        ta.placeholder = 'Dán Cookie vào đây...';
+        const cRow = document.createElement('div');
+        cRow.style.display = 'flex';
+        cRow.style.justifyContent = 'flex-end';
+        const cSave = document.createElement('button');
+        cSave.className = 'btn sm solid';
+        cSave.textContent = 'Nạp Cookie';
+        cSave.onclick = async () => {
+          try {
+            const res = await api('/api/youtube/accounts/import-cookies', { method: 'POST', body: JSON.stringify({ id: a.id, cookies: ta.value }) });
+            renderAccounts(res.accounts);
+            setAccFeedback(`Đã nạp ${res.imported} cookie cho "${a.name}".`);
+            ta.value = '';
+          } catch (err) {
+            setAccFeedback(err.message, true);
+          }
+        };
+        cRow.appendChild(cSave);
+        morePanel.appendChild(cLabel);
+        morePanel.appendChild(ta);
+        morePanel.appendChild(cRow);
+
+        moreBtn.onclick = () => morePanel.classList.toggle('open');
+
+        // Show Brand / Editor Channel Switcher when 1 Google account manages 2+ YouTube channels
+        const managed = Array.isArray(a.managedChannels) ? a.managedChannels : [];
+        if (managed.length >= 2) {
+          const swBox = document.createElement('div');
+          swBox.style.display = 'flex';
+          swBox.style.flexDirection = 'column';
+          swBox.style.gap = '6px';
+          swBox.style.paddingTop = '10px';
+          swBox.style.borderTop = '1px solid #27272a';
+          const swHead = document.createElement('div');
+          swHead.className = 'muted';
+          swHead.style.fontWeight = '600';
+          swHead.textContent = `Tài khoản Google này quản lý ${managed.length} kênh — chọn kênh muốn dùng:`;
+          swBox.appendChild(swHead);
+
+          const swRow = document.createElement('div');
+          swRow.style.display = 'flex';
+          swRow.style.flexWrap = 'wrap';
+          swRow.style.gap = '8px';
+
+          for (const mc of managed) {
+            const isCurrent = (a.channelName || a.name).toLowerCase() === (mc.name || '').toLowerCase();
+            const chBtn = document.createElement('button');
+            chBtn.className = `btn sm${isCurrent ? ' solid' : ''}`;
+            chBtn.style.height = 'auto';
+            chBtn.style.padding = '5px 10px';
+            chBtn.textContent = `${isCurrent ? '✓ ' : ''}${mc.name}${mc.handle ? ` (${mc.handle})` : ''}`;
+            chBtn.title = mc.subtitle || mc.name;
+            chBtn.onclick = async () => {
+              if (isCurrent) return;
+              chBtn.disabled = true;
+              chBtn.textContent = 'Đang chuyển...';
+              try {
+                const res = await api('/api/youtube/accounts/switch-channel', {
+                  method: 'POST',
+                  body: JSON.stringify({ id: a.id, targetName: mc.name }),
+                });
+                renderAccounts(res.accounts);
+                setAccFeedback(`Đã chuyển sang kênh "${res.info?.channelName || mc.name}".`);
+              } catch (err) {
+                setAccFeedback(err.message, true);
+              } finally {
+                chBtn.disabled = false;
+              }
+            };
+            swRow.appendChild(chBtn);
+          }
+          swBox.appendChild(swRow);
+          card.appendChild(swBox);
+        }
+
+        card.appendChild(morePanel);
+        listEl.appendChild(card);
+      }
+    }
+
+    async function loadAccounts() {
+      try {
+        const res = await api('/api/youtube/accounts');
+        renderAccounts(res.accounts);
+      } catch {}
+    }
+
+    $('btnManageAccountsInline').addEventListener('click', () => {
+      loadAccounts();
+      $('accountsModal').classList.add('open');
+    });
+    $('btnCloseAccounts').addEventListener('click', () => $('accountsModal').classList.remove('open'));
+    $('accountsModal').addEventListener('click', (e) => {
+      if (e.target === $('accountsModal')) $('accountsModal').classList.remove('open');
+    });
+    let addMode = null; // 'login' | 'cookie'
+
+    function resetAddFlow() {
+      addMode = null;
+      $('addFlowPanel').style.display = 'none';
+      $('addMethodFields').style.display = 'none';
+      $('pickAddLogin').classList.remove('active');
+      $('pickAddCookie').classList.remove('active');
+      $('newAccProxy').value = '';
+      $('newAccCookie').value = '';
+      $('newAccCookie').style.display = 'none';
+    }
+
+    $('btnToggleAddFlow').addEventListener('click', () => {
+      const open = $('addFlowPanel').style.display !== 'none';
+      if (open) resetAddFlow();
+      else $('addFlowPanel').style.display = 'flex';
+    });
+
+    $('btnCancelAddFlow').addEventListener('click', resetAddFlow);
+
+    $('pickAddLogin').addEventListener('click', () => {
+      addMode = 'login';
+      $('pickAddLogin').classList.add('active');
+      $('pickAddCookie').classList.remove('active');
+      $('addMethodFields').style.display = 'flex';
+      $('newAccCookie').style.display = 'none';
+      $('btnConfirmAddAccount').textContent = 'Mở trang đăng nhập';
+    });
+
+    $('pickAddCookie').addEventListener('click', () => {
+      addMode = 'cookie';
+      $('pickAddCookie').classList.add('active');
+      $('pickAddLogin').classList.remove('active');
+      $('addMethodFields').style.display = 'flex';
+      $('newAccCookie').style.display = 'block';
+      $('btnConfirmAddAccount').textContent = 'Thêm bằng Cookie';
+    });
+
+    $('btnConfirmAddAccount').addEventListener('click', async () => {
+      if (!addMode) return;
+      const proxy = $('newAccProxy').value.trim();
+      const cookies = $('newAccCookie').value.trim();
+      if (addMode === 'cookie' && !cookies) {
+        return setAccFeedback('Bạn chưa dán Cookie!', true);
+      }
+      const btn = $('btnConfirmAddAccount');
+      btn.disabled = true;
+      try {
+        const added = await api('/api/youtube/accounts/add', {
+          method: 'POST',
+          body: JSON.stringify({ proxy }),
+        });
+        const newId = added.id;
+        renderAccounts(added.accounts);
+
+        if (addMode === 'cookie') {
+          const imp = await api('/api/youtube/accounts/import-cookies', {
+            method: 'POST',
+            body: JSON.stringify({ id: newId, cookies }),
+          });
+          renderAccounts(imp.accounts);
+          setAccFeedback(`Đã nạp ${imp.imported} cookie! Đang lấy tên & ảnh đại diện từ YouTube...`);
+          resetAddFlow();
+          api('/api/youtube/accounts/sync-channel', {
+            method: 'POST',
+            body: JSON.stringify({ id: newId }),
+          }).then((s) => renderAccounts(s.accounts)).catch(() => {});
+        } else {
+          resetAddFlow();
+          await api('/api/youtube/accounts/open', {
+            method: 'POST',
+            body: JSON.stringify({ id: newId }),
+          });
+        }
+      } catch (err) {
+        setAccFeedback(err.message, true);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    if (new URLSearchParams(window.location.search).get('view') === 'accounts') {
+      document.body.classList.add('view-accounts');
+      $('accountsModal').classList.add('open');
+    }
+
+    loadAccounts();
+
+    $('searchInput').addEventListener('input', () => lastState && render(lastState));
+    for (const chip of document.querySelectorAll('.chip')) {
+      chip.addEventListener('click', () => {
+        activeFilter = chip.getAttribute('data-filter');
+        for (const c of document.querySelectorAll('.chip')) c.classList.toggle('active', c === chip);
+        if (lastState) render(lastState);
+      });
+    }
+
+    async function poll() {
+      try {
+        const st = await api('/api/youtube/state');
+        render(st);
+      } catch {}
+    }
+
+    poll();
+    setInterval(poll, 1500);
+  </script>
+</body>
+</html>

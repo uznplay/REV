@@ -1,0 +1,80 @@
+{
+  "name": "rev-mcp-browser",
+  "version": "2.0.0",
+  "description": "REV 2 — Auto YouTube Studio & AI/RE MCP Browser with Multi-Account, Proxy, and GitHub Auto-Updater.",
+  "main": "src/electron/main.js",
+  "bin": {
+    "rev-mcp-browser": "src/mcp-server.js",
+    "rev-mcp": "dist/mcp/rev-mcp.cjs"
+  },
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --win nsis --x64 --publish never",
+    "build:portable": "electron-builder --win portable --x64 --publish never",
+    "mcp": "node src/mcp-server.js",
+    "ide-mcp": "node src/agent-ide-mcp-server.js",
+    "gemini-bridge": "node src/gemini-extension-bridge.js",
+    "rev-mcp": "node src/rev/mcp-server.js",
+    "rev-mcp:built": "node dist/mcp/rev-mcp.cjs",
+    "install-ce": "node scripts/rev-install-ce.js",
+    "build:rev": "node scripts/build-rev-mcp.js",
+    "test:rev": "node scripts/rev-pe-test.js && node scripts/rev-static-test.js && node scripts/rev-ce-install-test.js && node scripts/rev-ce-test.js && node scripts/rev-dbg-test.js && node scripts/rev-live-bridge-test.js && node scripts/rev-mcp-smoke.js",
+    "test:rpc": "node scripts/smoke-test.js"
+  },
+  "build": {
+    "appId": "com.uznplay.rev2",
+    "productName": "REV 2",
+    "directories": {
+      "output": "dist/installer"
+    },
+    "files": [
+      "src/**/*",
+      "extensions/**/*",
+      "skills/**/*",
+      "vendor/**/*",
+      "package.json",
+      "!user-data/**/*",
+      "!chrome-profile/**/*",
+      "!dist/**/*",
+      "!*.log"
+    ],
+    "extraResources": [
+      {
+        "from": "../config",
+        "to": "config",
+        "filter": [
+          "*.json"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "REV 2",
+      "artifactName": "REV-Setup-${version}.exe"
+    }
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "ws": "^8.18.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.25.0"
+  }
+}

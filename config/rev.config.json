@@ -1,0 +1,46 @@
+{
+  "$schema": "./rev.config.schema.json",
+  "name": "REV",
+  "version": "2.0.0",
+  "paths": {
+    "appDir": "REV",
+    "componentsDir": "components",
+    "userDataDir": "REV/user-data",
+    "logsDir": "logs"
+  },
+  "components": {
+    "omniroute": {
+      "dir": "components/omniroute",
+      "enabled": true,
+      "autoStart": false,
+      "mode": "auto",
+      "host": "127.0.0.1",
+      "port": 20128,
+      "apiKey": ""
+    },
+    "ghidra": {
+      "dir": "components/ghidra",
+      "enabled": true
+    },
+    "rea": {
+      "dir": "components/rea",
+      "enabled": true
+    },
+    "dnspy": {
+      "dir": "components/dnspy",
+      "enabled": true,
+      "mcpUrl": "http://127.0.0.1:3000"
+    }
+  },
+  "browser": {
+    "rpcPort": 9433,
+    "embeddedMcpPort": 9334,
+    "ideMcpPort": 11436,
+    "startUrl": ""
+  },
+  "tunnel": {
+    "mode": "ngrok",
+    "ngrokDomain": "",
+    "ngrokAuthtoken": ""
+  }
+}

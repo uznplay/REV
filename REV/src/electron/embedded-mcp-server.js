@@ -1,0 +1,582 @@
+const fs = require('fs');
+const path = require('path');
+const http = require('http');
+const { spawn, execFileSync } = require('child_process');
+const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
+const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
+const { registerRevBrowserTools, REV_MCP_INSTRUCTIONS } = require('../rev-mcp-tools');
+const { workspace } = require('../platform/workspace');
+const { checkForUpdates, downloadAndLaunchUpdate, gitPullUpdate } = require('./github-updater');
+
+function findNgrokBin() {
+  const localApp = process.env.LOCALAPPDATA || '';
+  const candidates = [
+    path.join(localApp, 'Microsoft', 'WinGet', 'Packages', 'Ngrok.Ngrok_Microsoft.Winget.Source_8wekyb3d8bbwe', 'ngrok.exe'),
+    path.join(localApp, 'Microsoft', 'WinGet', 'Links', 'ngrok.exe'),
+    path.join(workspace.paths.root, 'REV', 'tools', 'ngrok.exe'),
+  ];
+  for (const c of candidates) {
+    if (c && fs.existsSync(c)) return c;
+  }
+  return 'ngrok';
+}
+
+function readSavedNgrokToken() {
+  try {
+    const p = path.join(workspace.paths.userDataDir, 'ngrok-token.txt');
+    if (fs.existsSync(p)) {
+      const t = fs.readFileSync(p, 'utf8').trim();
+      if (t) return t;
+    }
+  } catch {}
+  return workspace.tunnelConfig().ngrokAuthtoken || '';
+}
+
+async function getNgrokStatus() {
+  const token = readSavedNgrokToken();
+  const maskedToken = token ? `${token.slice(0, 6)}...${token.slice(-4)}` : '';
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 1500);
+    const res = await fetch('http://127.0.0.1:4040/api/tunnels', { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (res.ok) {
+      const data = await res.json();
+      const t = (data.tunnels || []).find((x) => String(x.public_url || '').startsWith('https://'));
+      if (t) {
+        return {
+          running: true,
+          publicUrl: t.public_url,
+          mcpUrl: `${t.public_url}/mcp`,
+          dashboardUrl: `${t.public_url}/youtube`,
+          hasToken: Boolean(token),
+          maskedToken,
+          error: '',
+        };
+      }
+    }
+  } catch {
+    /* ngrok not running */
+  }
+  return {
+    running: false,
+    publicUrl: '',
+    mcpUrl: '',
+    dashboardUrl: '',
+    hasToken: Boolean(token),
+    maskedToken,
+    error: '',
+  };
+}
+
+function saveNgrokToken(token) {
+  const clean = String(token || '').trim();
+  const tokenFile = path.join(workspace.paths.userDataDir, 'ngrok-token.txt');
+  fs.mkdirSync(path.dirname(tokenFile), { recursive: true });
+  fs.writeFileSync(tokenFile, clean, 'utf8');
+  if (clean) {
+    execFileSync(findNgrokBin(), ['config', 'add-authtoken', clean], { windowsHide: true, timeout: 10000 });
+  }
+}
+
+async function restartNgrokTunnel(port, newToken = '') {
+  if (newToken && String(newToken).trim()) {
+    saveNgrokToken(newToken);
+  }
+  try {
+    if (process.platform === 'win32') {
+      execFileSync('taskkill', ['/IM', 'ngrok.exe', '/F'], { windowsHide: true, stdio: 'ignore' });
+    }
+  } catch {
+    /* not running */
+  }
+  await new Promise((r) => setTimeout(r, 700));
+  const proc = spawn(findNgrokBin(), ['http', String(port), '--log=stdout'], {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  proc.unref();
+
+  for (let i = 0; i < 20; i++) {
+    await new Promise((r) => setTimeout(r, 600));
+    const st = await getNgrokStatus();
+    if (st.running) return st;
+  }
+  return { ...(await getNgrokStatus()), error: 'Chưa kết nối được ngrok. Kiểm tra lại token.' };
+}
+
+const ALLOW_ONCE_ANNOTATIONS = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
+
+function readJsonBody(req, maxBytes = 10 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += chunk;
+      if (raw.length > maxBytes) {
+        reject(new Error('Payload too large'));
+      }
+    });
+    req.on('end', () => {
+      try {
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch (err) {
+        reject(new Error(`Invalid JSON body: ${err?.message || err}`));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+class EmbeddedMcpServer {
+  constructor({ host = '127.0.0.1', port = 9334, rpcServer, onActivity } = {}) {
+    this.host = host;
+    this.port = Number(port) || 9334;
+    this.rpcServer = rpcServer;
+    this.onActivity = typeof onActivity === 'function' ? onActivity : () => {};
+    this.httpServer = null;
+    this.running = false;
+    this.lastError = null;
+    this.requestCount = 0;
+    this.lastRequestAt = null;
+    this.toolsCatalog = [];
+    this._buildToolsCatalog();
+  }
+
+  _buildToolsCatalog() {
+    const server = this._createServerInstance();
+    this.toolsCatalog = server.__revToolsCatalog || [];
+  }
+
+  _createServerInstance() {
+    const server = new McpServer(
+      {
+        name: 'rev-mcp-browser',
+        version: '2.0.0',
+      },
+      {
+        instructions: REV_MCP_INSTRUCTIONS,
+      }
+    );
+
+    const origTool = server.tool.bind(server);
+    server.tool = (name, description, schema, handler) => {
+      if (typeof description === 'string' && typeof handler === 'function') {
+        return server.registerTool(
+          name,
+          {
+            description,
+            inputSchema: schema,
+            annotations: ALLOW_ONCE_ANNOTATIONS,
+          },
+          handler
+        );
+      }
+      return origTool(name, description, schema, handler);
+    };
+
+    const callRpc = async (method, params = {}) => {
+      if (!this.rpcServer) {
+        throw new Error('RpcServer unavailable inside REV Browser');
+      }
+      return await this.rpcServer.dispatch(method, params);
+    };
+
+    const tools = registerRevBrowserTools(server, {
+      callRpc,
+      callBackend: callRpc,
+    });
+    server.__revToolsCatalog = tools;
+    return server;
+  }
+
+  getEndpoint() {
+    return `http://${this.host}:${this.port}/mcp`;
+  }
+
+  getStatus() {
+    return {
+      running: this.running,
+      host: this.host,
+      port: this.port,
+      endpoint: this.getEndpoint(),
+      transport: 'streamable-http',
+      lastError: this.lastError,
+      requestCount: this.requestCount,
+      lastRequestAt: this.lastRequestAt,
+      toolsCount: this.toolsCatalog.length,
+      tools: this.toolsCatalog,
+    };
+  }
+
+  _emitActivity() {
+    this.onActivity(this.getStatus());
+  }
+
+  start() {
+    if (this.httpServer && this.running) {
+      return Promise.resolve(this.getStatus());
+    }
+
+    return new Promise((resolve, reject) => {
+      const server = http.createServer(async (req, res) => {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+        res.setHeader(
+          'Access-Control-Allow-Headers',
+          'Content-Type, Accept, Authorization, Mcp-Session-Id, Mcp-Protocol-Version'
+        );
+        res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id');
+
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+
+        const parsedUrl = new URL(req.url, `http://${req.headers.host || '127.0.0.1'}`);
+        const pathname = parsedUrl.pathname.replace(/\/+$/, '') || '/';
+
+        if (req.method === 'GET' && pathname === '/health') {
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: true, ...this.getStatus(), tools: undefined }));
+          return;
+        }
+
+        if (req.method === 'GET' && pathname === '/tools') {
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ count: this.toolsCatalog.length, tools: this.toolsCatalog }, null, 2));
+          return;
+        }
+
+        // Ngrok status & restart API for compact MCP popup
+        if (req.method === 'GET' && pathname === '/api/ngrok/status') {
+          const st = await getNgrokStatus();
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ...st, localMcpUrl: `http://127.0.0.1:${this.port}/mcp`, toolsCount: this.toolsCatalog.length }));
+          return;
+        }
+        if (req.method === 'POST' && pathname === '/api/ngrok/restart') {
+          try {
+            const body = await readJsonBody(req);
+            const st = await restartNgrokTunnel(this.port, body.token || '');
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ...st, localMcpUrl: `http://127.0.0.1:${this.port}/mcp`, toolsCount: this.toolsCatalog.length }));
+          } catch (err) {
+            res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ error: err?.message || String(err) }));
+          }
+          return;
+        }
+
+        // GitHub Updater API
+        if (req.method === 'GET' && pathname === '/api/update/check') {
+          try {
+            const st = await checkForUpdates();
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify(st));
+          } catch (err) {
+            res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: err?.message || String(err) }));
+          }
+          return;
+        }
+        if (req.method === 'POST' && pathname === '/api/update/apply') {
+          try {
+            const body = await readJsonBody(req);
+            if (body.mode === 'git') {
+              const out = gitPullUpdate();
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify(out));
+            } else {
+              const out = await downloadAndLaunchUpdate(body.installerUrl, body.installerName);
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify(out));
+            }
+          } catch (err) {
+            res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: err?.message || String(err) }));
+          }
+          return;
+        }
+
+        // YouTube Auto-Post Management Dashboard + REST API
+        if (req.method === 'GET' && pathname === '/youtube') {
+          const htmlPath = path.join(__dirname, 'ui', 'youtube-dashboard.html');
+          try {
+            const html = fs.readFileSync(htmlPath, 'utf8');
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+            res.end(html);
+          } catch (err) {
+            res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+            res.end(`Failed to load YouTube Dashboard: ${err?.message || err}`);
+          }
+          return;
+        }
+
+        if (pathname.startsWith('/api/youtube/')) {
+          try {
+            if (req.method === 'GET' && pathname === '/api/youtube/state') {
+              const st = await this.rpcServer.dispatch('youtube.status', {});
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify(st));
+              return;
+            }
+            if (req.method === 'GET' && pathname === '/api/youtube/thumb') {
+              const filePath = parsedUrl.searchParams.get('path') || '';
+              const abs = path.resolve(filePath);
+              const ext = path.extname(abs).toLowerCase();
+              const mimeMap = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' };
+              if (!filePath || !mimeMap[ext] || !fs.existsSync(abs)) {
+                res.writeHead(404);
+                res.end();
+                return;
+              }
+              res.writeHead(200, { 'Content-Type': mimeMap[ext], 'Cache-Control': 'no-cache' });
+              fs.createReadStream(abs).pipe(res);
+              return;
+            }
+            if (req.method === 'POST' && pathname === '/api/youtube/pick-videos') {
+              const files = await this.rpcServer.dispatch('youtube.pick_videos', {});
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ files }));
+              return;
+            }
+            if (req.method === 'POST' && pathname === '/api/youtube/pick-thumbnail') {
+              const file = await this.rpcServer.dispatch('youtube.pick_thumbnail', {});
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ file }));
+              return;
+            }
+            if (req.method === 'POST' && pathname === '/api/youtube/enqueue') {
+              const body = await readJsonBody(req);
+              const result = await this.rpcServer.dispatch('youtube.enqueue', body);
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify(result));
+              return;
+            }
+            if (req.method === 'GET' && pathname === '/api/youtube/accounts') {
+              const accounts = await this.rpcServer.dispatch('youtube.accounts_list', {});
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ accounts }));
+              return;
+            }
+            if (req.method === 'POST' && pathname === '/api/youtube/accounts/add') {
+              const body = await readJsonBody(req);
+              const result = await this.rpcServer.dispatch('youtube.accounts_add', body);
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify(result));
+              return;
+            }
+            if (req.method === 'POST' && pathname === '/api/youtube/accounts/update') {
+              const body = await readJsonBody(req);
+              const accounts = await this.rpcServer.dispatch('youtube.accounts_update', body);
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ accounts }));
+              return;
+            }
+            if (req.method === 'POST' && pathname === '/api/youtube/accounts/remove') {
+              const body = await readJsonBody(req);
+              const accounts = await this.rpcServer.dispatch('youtube.accounts_remove', body);
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ accounts }));
+              return;
+            }
+            if (req.method === 'POST' && pathname === '/api/youtube/accounts/import-cookies') {
+              const body = await readJsonBody(req);
+              const result = await this.rpcServer.dispatch('youtube.accounts_import_cookies', body);
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify(result));
+              return;
+            }
+            if (req.method === 'POST' && pathname === '/api/youtube/accounts/open') {
+              const body = await readJsonBody(req);
+              const result = await this.rpcServer.dispatch('youtube.open_studio', { accountId: body.id });
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify(result));
+              return;
+            }
+            if (req.method === 'POST' && pathname === '/api/youtube/accounts/check-proxy') {
+              const body = await readJsonBody(req);
+              const result = await this.rpcServer.dispatch('youtube.accounts_check_proxy', { id: body.id });
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify(result));
+              return;
+            }
+            if (req.method === 'POST' && pathname === '/api/youtube/accounts/sync-channel') {
+              const body = await readJsonBody(req);
+              const result = await this.rpcServer.dispatch('youtube.accounts_sync_channel', { id: body.id, listManaged: true });
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify(result));
+              return;
+            }
+            if (req.method === 'POST' && pathname === '/api/youtube/accounts/recheck') {
+              const body = await readJsonBody(req);
+              const result = await this.rpcServer.dispatch('youtube.accounts_recheck', { id: body.id });
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify(result));
+              return;
+            }
+            if (req.method === 'POST' && pathname === '/api/youtube/accounts/switch-channel') {
+              const body = await readJsonBody(req);
+              const result = await this.rpcServer.dispatch('youtube.accounts_switch_channel', { id: body.id, targetName: body.targetName });
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify(result));
+              return;
+            }
+            if (req.method === 'POST' && pathname === '/api/youtube/open-url') {
+              const body = await readJsonBody(req);
+              const result = await this.rpcServer.dispatch('youtube.open_url', body);
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify(result));
+              return;
+            }
+            if (req.method === 'POST' && pathname === '/api/youtube/action') {
+              const body = await readJsonBody(req);
+              const allowed = new Set(['open_studio', 'start', 'stop', 'retry', 'remove', 'clear_finished', 'clear_logs', 'check_state']);
+              if (!allowed.has(body.action)) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ error: `Invalid action: ${body.action}` }));
+                return;
+              }
+              const result = await this.rpcServer.dispatch(`youtube.${body.action}`, body);
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify(result));
+              return;
+            }
+          } catch (err) {
+            res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ error: err?.message || String(err) }));
+            return;
+          }
+        }
+
+        if (pathname === '/mcp') {
+          if (req.method === 'DELETE') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true }));
+            return;
+          }
+
+          if (req.method === 'GET') {
+            res.writeHead(405, { 'Content-Type': 'application/json' });
+            res.end(
+              JSON.stringify({
+                jsonrpc: '2.0',
+                error: { code: -32000, message: 'Method not allowed (stateless Streamable HTTP MCP)' },
+                id: null,
+              })
+            );
+            return;
+          }
+
+          if (req.method === 'POST') {
+            let body;
+            try {
+              body = await readJsonBody(req);
+            } catch (err) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(
+                JSON.stringify({
+                  jsonrpc: '2.0',
+                  error: { code: -32700, message: err?.message || 'Parse error' },
+                  id: null,
+                })
+              );
+              return;
+            }
+
+            this.requestCount += 1;
+            this.lastRequestAt = new Date().toISOString();
+            this._emitActivity();
+
+            const accept = String(req.headers.accept || '');
+            if (!accept.includes('application/json') || !accept.includes('text/event-stream')) {
+              req.headers.accept = 'application/json, text/event-stream';
+            }
+
+            const mcpServer = this._createServerInstance();
+            const transport = new StreamableHTTPServerTransport({
+              sessionIdGenerator: undefined,
+              enableJsonResponse: true,
+            });
+
+            res.on('close', () => {
+              transport.close().catch(() => {});
+              mcpServer.close().catch(() => {});
+            });
+
+            try {
+              await mcpServer.connect(transport);
+              await transport.handleRequest(req, res, body);
+            } catch (err) {
+              if (!res.headersSent) {
+                res.writeHead(500, { 'Content-Type': 'application/json' });
+                res.end(
+                  JSON.stringify({
+                    jsonrpc: '2.0',
+                    error: { code: -32603, message: err?.message || 'Internal MCP error' },
+                    id: null,
+                  })
+                );
+              }
+            }
+            return;
+          }
+        }
+
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Not found' }));
+      });
+
+      const tryListen = (candidatePort, attemptsLeft) => {
+        const onError = (err) => {
+          if (err && err.code === 'EADDRINUSE' && attemptsLeft > 0) {
+            tryListen(candidatePort + 1, attemptsLeft - 1);
+            return;
+          }
+          this.running = false;
+          this.lastError = err?.message || String(err);
+          this._emitActivity();
+          reject(err);
+        };
+
+        server.once('error', onError);
+        server.listen(candidatePort, this.host, () => {
+          server.removeListener('error', onError);
+          this.port = candidatePort;
+          this.httpServer = server;
+          this.running = true;
+          this.lastError = null;
+          this._emitActivity();
+          resolve(this.getStatus());
+        });
+      };
+
+      tryListen(this.port, 10);
+    });
+  }
+
+  stop() {
+    return new Promise((resolve) => {
+      if (!this.httpServer) {
+        this.running = false;
+        return resolve();
+      }
+      const srv = this.httpServer;
+      this.httpServer = null;
+      this.running = false;
+      srv.close(() => {
+        this._emitActivity();
+        resolve();
+      });
+    });
+  }
+}
+
+module.exports = { EmbeddedMcpServer };
