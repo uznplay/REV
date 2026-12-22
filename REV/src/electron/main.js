@@ -11,7 +11,7 @@ const { OmniRouteManager } = require('./omniroute-manager');
 const { EmbeddedMcpServer } = require('./embedded-mcp-server');
 const { YouTubeUploader } = require('./youtube-uploader');
 const { YouTubeAccountManager } = require('./youtube-account-manager');
-const { checkForUpdates, downloadAndLaunchUpdate } = require('./github-updater');
+const { checkForUpdates, downloadAndLaunchUpdate, applyLightweightUpdate } = require('./github-updater');
 
 function safeLog(level, ...args) {
   const method = level === 'warn' || level === 'error' ? level : 'log';
@@ -452,18 +452,37 @@ async function createMainWindow() {
   setTimeout(async () => {
     try {
       const info = await checkForUpdates();
-      if (info?.ok && info.updateAvailable && info.installerUrl && mainWindow && !mainWindow.isDestroyed()) {
-        const { response } = await dialog.showMessageBox(mainWindow, {
-          type: 'info',
-          title: 'Có bản cập nhật REV 2 mới',
-          message: `Đã có phiên bản mới: v${info.latestVersion} (${info.installerSizeMB || '?'} MB)`,
-          detail: `Phiên bản hiện tại: v${info.currentVersion}\n\n${info.notes || 'Bấm "Tải & Cài ngay" để tự tải và mở bộ cài mới.'}`,
-          buttons: ['Tải & Cài ngay', 'Để sau'],
-          defaultId: 0,
-          cancelId: 1,
-        });
-        if (response === 0) {
-          await downloadAndLaunchUpdate(info.installerUrl, info.installerName);
+      if (info?.ok && info.updateAvailable && (info.supportsQuickUpdate || info.installerUrl) && mainWindow && !mainWindow.isDestroyed()) {
+        if (info.supportsQuickUpdate) {
+          const { response } = await dialog.showMessageBox(mainWindow, {
+            type: 'info',
+            title: 'Có bản cập nhật REV 2 mới',
+            message: `Đã có phiên bản mới: v${info.latestVersion}`,
+            detail: `Phiên bản hiện tại: v${info.currentVersion}\n\n${info.notes || 'Chọn "Cập nhật nhanh" để chỉ tải phần code thay đổi (không cần tải lại toàn bộ bộ cài .exe).'}`,
+            buttons: ['Cập nhật nhanh (nhẹ)', 'Tải bộ cài (.exe)', 'Để sau'],
+            defaultId: 0,
+            cancelId: 2,
+          });
+          if (response === 0) {
+            await applyLightweightUpdate({ latestTag: info.latestTag, zipUrl: info.zipUrl });
+            app.relaunch();
+            app.exit(0);
+          } else if (response === 1 && info.installerUrl) {
+            await downloadAndLaunchUpdate(info.installerUrl, info.installerName);
+          }
+        } else if (info.installerUrl) {
+          const { response } = await dialog.showMessageBox(mainWindow, {
+            type: 'info',
+            title: 'Có bản cập nhật REV 2 mới',
+            message: `Đã có phiên bản mới: v${info.latestVersion} (${info.installerSizeMB || '?'} MB)`,
+            detail: `Phiên bản hiện tại: v${info.currentVersion}\n\n${info.notes || 'Bấm "Tải & Cài ngay" để tự tải và mở bộ cài mới.'}`,
+            buttons: ['Tải & Cài ngay', 'Để sau'],
+            defaultId: 0,
+            cancelId: 1,
+          });
+          if (response === 0) {
+            await downloadAndLaunchUpdate(info.installerUrl, info.installerName);
+          }
         }
       }
     } catch {

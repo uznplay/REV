@@ -196,6 +196,8 @@ class RpcServer {
         return await this.agentSwarmManager.approve(p);
       case 'agent.list':
         return await this.agentSwarmManager.list();
+      case 'agent.roles':
+        return this.agentSwarmManager.listRoles(p);
       case 'agent.close':
         return await this.agentSwarmManager.close(p);
       case 'agent.loop_control':

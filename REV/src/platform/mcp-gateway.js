@@ -121,7 +121,8 @@ function createUnifiedServer({
     { name, version },
     {
       instructions: [
-        'REV2 unified MCP server: browser automation, IDE/filesystem/terminal, multi-agent swarm, OmniRoute AI routing, and the integrated RE toolchain (Ghidra/REA/dnSpy).',
+        'REV2 unified MCP server: browser automation, IDE/filesystem/terminal, multi-provider sub-agent swarm (Gemini/Qwen/z.ai), specialist role library, OmniRoute AI routing, and the integrated RE toolchain (Ghidra/REA/dnSpy).',
+        'Sub-agent swarm quick rules: call `agent_roles` before `agent_spawn` to route work to a Claude-style specialist (slug or "category/slug"); sub-agents are leaf workers and must not spawn or coordinate further agents; `max_agents` defaults to 1; `agent_assign` ignores `new_chat:true`; there is no `agent_read_result` tool (use `agent_status`, `gemini_peer_collect`, or the pushed `[SWARM EVENT - SUB-AGENT REPORT]`); Qwen/z.ai are chat-only advisors without MCP tools; use `goal_*` for the PASS/REVISE/FAIL state machine.',
         '',
         REV_MCP_INSTRUCTIONS,
         '',

@@ -51,6 +51,10 @@ async function checkForUpdates() {
       const assets = Array.isArray(rel.assets) ? rel.assets : [];
       const exeAsset = assets.find((a) => String(a.name || '').toLowerCase().endsWith('.exe'));
       const updateAvailable = latestVersion ? compareSemver(latestVersion, currentVersion) > 0 : false;
+      const isAsar = __dirname.includes('app.asar');
+      const zipUrl = latestTag
+        ? `https://github.com/${REPO_OWNER}/${REPO_NAME}/archive/refs/tags/${latestTag}.zip`
+        : `https://github.com/${REPO_OWNER}/${REPO_NAME}/archive/refs/heads/main.zip`;
       return {
         ok: true,
         repoUrl: REPO_URL,
@@ -58,6 +62,9 @@ async function checkForUpdates() {
         latestVersion: latestVersion || currentVersion,
         latestTag,
         updateAvailable,
+        supportsQuickUpdate: !isAsar,
+        isGitRepo: fs.existsSync(path.join(workspace.paths.root, '.git')),
+        zipUrl,
         releaseUrl: rel.html_url || `${REPO_URL}/releases`,
         installerName: exeAsset ? exeAsset.name : '',
         installerUrl: exeAsset ? exeAsset.browser_download_url : '',
@@ -137,6 +144,74 @@ async function downloadAndLaunchUpdate(installerUrl, fileName) {
 }
 
 /**
+ * Lightweight code-only update (without downloading the full .exe installer).
+ * Uses `git pull --ff-only` when the working tree is clean, otherwise downloads the small GitHub source zip
+ * and overwrites only app code folders (preserving user-data, chrome-profile, and node_modules).
+ */
+async function applyLightweightUpdate({ latestTag = '', zipUrl = '' } = {}) {
+  const { execFileSync } = require('child_process');
+  const root = workspace.paths.root;
+  const appDir = workspace.appDir;
+  if (__dirname.includes('app.asar')) {
+    throw new Error('Bản đóng gói .exe không hỗ trợ vá nóng trực tiếp; hãy dùng bộ cài .exe.');
+  }
+
+  if (fs.existsSync(path.join(root, '.git'))) {
+    try {
+      const dirty = execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8', windowsHide: true }).trim();
+      if (!dirty) {
+        const out = execFileSync('git', ['pull', '--ff-only', 'origin', 'main'], {
+          cwd: root,
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 60000,
+        });
+        return { ok: true, method: 'git-pull', output: out.trim() };
+      }
+    } catch {
+      /* fallback to lightweight zip overlay */
+    }
+  }
+
+  const targetZipUrl =
+    zipUrl ||
+    (latestTag
+      ? `https://github.com/${REPO_OWNER}/${REPO_NAME}/archive/refs/tags/${latestTag}.zip`
+      : `https://github.com/${REPO_OWNER}/${REPO_NAME}/archive/refs/heads/main.zip`);
+  const res = await fetch(targetZipUrl, {
+    headers: { 'User-Agent': `REV-Browser/${getCurrentVersion()}` },
+  });
+  if (!res.ok) throw new Error(`Tải gói cập nhật code thất bại (HTTP ${res.status}).`);
+  const buf = Buffer.from(await res.arrayBuffer());
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rev-quick-update-'));
+  const zipPath = path.join(tmpDir, 'update.zip');
+  const extractDir = path.join(tmpDir, 'extract');
+  fs.writeFileSync(zipPath, buf);
+
+  try {
+    execFileSync(
+      'powershell',
+      ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${zipPath}' -DestinationPath '${extractDir}' -Force`],
+      { windowsHide: true, timeout: 60000 }
+    );
+    const entries = fs.readdirSync(extractDir);
+    const innerRoot = entries.length === 1 ? path.join(extractDir, entries[0]) : extractDir;
+    const srcAppDir = fs.existsSync(path.join(innerRoot, 'REV', 'package.json')) ? path.join(innerRoot, 'REV') : innerRoot;
+    const syncTargets = ['src', 'skills', 'scripts', 'extensions', 'package.json'];
+    for (const rel of syncTargets) {
+      const from = path.join(srcAppDir, rel);
+      const to = path.join(appDir, rel);
+      if (fs.existsSync(from)) {
+        fs.cpSync(from, to, { recursive: true, force: true });
+      }
+    }
+    return { ok: true, method: 'zip-patch', bytes: buf.length };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+/**
  * Dynamic code update (for running from source via git pull).
  */
 function gitPullUpdate() {
@@ -154,5 +229,6 @@ module.exports = {
   getCurrentVersion,
   checkForUpdates,
   downloadAndLaunchUpdate,
+  applyLightweightUpdate,
   gitPullUpdate,
 };

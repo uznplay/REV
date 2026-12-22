@@ -273,7 +273,10 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && url.pathname === '/_bridge/logs') {
     let lines = [];
     try {
-      const logFile = path.join(workspace.paths.userDataDir, 'rev-bridge.log');
+      const fs = require('fs');
+      const path = require('path');
+      const userDataDir = process.env.REV_USER_DATA_DIR || path.join(path.resolve(__dirname, '..'), 'user-data');
+      const logFile = path.join(userDataDir, 'rev-bridge.log');
       if (fs.existsSync(logFile)) {
         const raw = fs.readFileSync(logFile, 'utf8');
         lines = raw.split(/\r?\n/).filter(Boolean).slice(-60);

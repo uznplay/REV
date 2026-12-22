@@ -22,12 +22,15 @@ Skip offloading for tiny 1–2 tool lookups where delegating costs more than doi
 1. **Split into disjoint scopes & record in Shared Memory**:
    - Call `peer_memory({ action: "write", author: "antigravity", goal: "...", scope_files: [...], scope_status: "active", event: "Started slice A" })` so Gemini Web knows what Antigravity owns and what decisions are already made.
 2. **Dispatch non-blocking (`gemini_peer_offload`)**:
-   - Call `gemini_peer_offload({ task, scope, name: "gemini-peer", wait_ms: 0 })` via `rev-browser`.
-   - Under the hood, this records Gemini Web's `scope` in `peer-memory.json`, opens/reuses a `https://gemini.google.com/devmode` tab, auto-selects `Rev Agent Ide` in `<dev-mode-app-picker-dialog>`, enables `auto_approve: true`, and tells Gemini Web to sync findings via `peer_memory`.
+   - Call `gemini_peer_offload({ task, scope, name: "gemini-peer", role: "debugger", wait_ms: 0 })` via `rev-browser`.
+   - Optional `role` accepts either a REV preset (`omniroute`, `rev-browser`, `extension`, `qa`) or a Claude-style specialist slug discovered with `agent_roles` (e.g. `debugger`, `code-reviewer`, `architect`, `security-auditor`, `typescript-expert`); default is `peer`.
+   - Under the hood, this records Gemini Web's `scope` in `peer-memory.json`, disables the auto-wake loop (`agent.loop_control({ enabled: false, autoApprove: true })`) so the peer reports only through this workflow, spawns/reuses a `https://gemini.google.com/devmode` tab (`provider: "gemini"` — the only provider with MCP tools), auto-selects `Rev Agent Ide` in `<dev-mode-app-picker-dialog>`, assigns with `peerMode: true` + `[SHARED MEMORY]` context, and tells Gemini Web to sync findings via `peer_memory`.
+   - Use `max_agents` (default 2) only when you intentionally run multiple peer tabs; the peer is still a leaf worker (it cannot spawn further sub-agents).
 3. **Work in parallel & sync incrementally**:
    - Immediately proceed with Antigravity's own slice while Gemini Web executes its slice.
    - Use `peer_memory({ action: "read", since_version })` to check incremental updates from Gemini Web without re-reading everything, or `peer_memory({ action: "write", author: "antigravity", note_key, note_value })` to share new findings.
 4. **Collect & integrate (`gemini_peer_collect`)**:
-   - Call `gemini_peer_collect({ name: "gemini-peer", wait_ms: 15000 })` to wait for completion (auto-approving any pending `Rev Agent Ide` prompt), mark Gemini's scope as done in `peer_memory`, and read its concise, evidence-backed output.
-   - If Gemini Web is still `working`, continue other work or call `gemini_peer_collect` again.
+   - Call `gemini_peer_collect({ name: "gemini-peer", wait_ms: 15000 })` to wait for completion (auto-approving any pending `Rev Agent Ide` prompt), mark Gemini's scope as done in `peer_memory`, read its response (via internal RPC `agent.result` — there is no `agent_read_result` MCP tool), and return a concise, evidence-backed output.
+   - If Gemini Web is still `working`, continue other work or call `gemini_peer_collect` again. Qwen/z.ai are chat-only and are **not** used by `gemini_peer_offload`.
 5. **Verify together**: Run final checks/tests on the combined changes before reporting to the user.
+6. **Clean up:** Close finished peer tabs with `agent_close({ name: "gemini-peer" })`; re-enable `agent_loop_control({ enabled: true })` only if you intentionally return to the Master auto-wake workflow.

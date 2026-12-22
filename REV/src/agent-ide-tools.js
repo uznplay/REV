@@ -1157,26 +1157,44 @@ function registerAgentIdeTools(server, options = {}) {
 
   registerTool(
     server,
-    'agent_spawn',
-    'Spawn a dedicated Gemini Web sub-agent tab inside REV Browser with its own role, conversation, and independent tool-call budget. Built-in role presets: "omniroute", "rev-browser", "extension", "qa", or custom.',
+    'agent_roles',
+    'List the built-in specialist role library (Claude-subagent style: core/debugger, core/code-reviewer, core/architect, core/refactorer, languages/typescript-expert, quality/security-auditor, orchestrators/prd-writer, ...) with a description of WHEN each specialist should be chosen. Use this to route work to the right expert, then pass its role (e.g. "debugger", "code-reviewer", "typescript-expert", or "category/slug") to agent_spawn. Routing guide: large multi-step projects -> orchestrators/prd-writer -> orchestrators/project-manager -> core/architect -> implementation specialists -> quality reviewers/testers; small focused tasks -> pick one specialist whose description matches the task (bug -> debugger + language expert, review -> code-reviewer, security -> security-auditor). Sub-agents are leaf workers and cannot spawn further sub-agents.',
     {
-      name: z.string().describe('Unique short worker name, e.g. "omni-dev", "rev-dev", "ext-dev", "qa-1"'),
-      role: z.string().optional().describe('Role preset ("omniroute" | "rev-browser" | "extension" | "qa") or custom role title'),
-      system_prompt: z.string().optional().describe('Additional specialist instructions injected on the worker\'s first task'),
-      activate: z.boolean().optional().describe('Focus the new tab in REV Browser (default: false)'),
-      adopt_tab_id: z.string().optional().describe('Optional existing tab ID to adopt as the sub-agent tab instead of opening a new one'),
-      max_agents: z.number().int().min(1).max(16).optional().describe('Max concurrent sub-agents allowed (default: 1)'),
+      query: z.string().optional().describe('Keyword filter matched against role name, category, and description (e.g. "debug", "react", "security")'),
+      category: z.string().optional().describe('Filter by category or top-level category (e.g. "core", "languages", "quality", "industry/fintech")'),
+      limit: z.number().int().min(1).max(200).optional().describe('Max roles to return (default 50; use query/category to narrow)'),
     },
     READ_ONLY,
-    async ({ name, role, system_prompt, activate, adopt_tab_id, max_agents }) =>
+    async ({ query, category, limit }) =>
+      asJson(await browserRpc.call('agent.roles', { query, category, limit: limit || 50 }))
+  );
+
+  registerTool(
+    server,
+    'agent_spawn',
+    'Spawn a dedicated AI sub-agent tab inside REV Browser with its own role, conversation, and independent tool-call budget. Supports web providers: "gemini" (default, Gemini /devmode with Rev Agent Ide MCP tools), "qwen" (chat.qwen.ai, chat-only advisor without MCP), "zai" (chat.z.ai / GLM, chat-only advisor without MCP). Role can be a built-in REV preset ("omniroute", "rev-browser", "extension", "qa"), a specialist from the Claude-style role library (discover with agent_roles: e.g. "debugger", "code-reviewer", "architect", "refactorer", "typescript-expert", "security-auditor", "prd-writer", "project-manager", or "category/slug"), or a custom role title. Spawning an existing name reuses that exact agent; spawning a new name beyond max_agents returns an explicit error instead of overwriting another agent. Sub-agents are leaf workers — they must not spawn or coordinate other sub-agents.',
+    {
+      name: z.string().describe('Unique short worker name, e.g. "omni-dev", "rev-dev", "qa-1", "qwen-advisor"'),
+      role: z.string().optional().describe('Role: built-in preset ("omniroute" | "rev-browser" | "extension" | "qa"), specialist library role ("debugger" | "code-reviewer" | "architect" | "typescript-expert" | "security-auditor" | ... use agent_roles to discover), or custom role title'),
+      provider: z.string().optional().describe('Web provider for this sub-agent tab: "gemini" (default, has MCP tools) | "qwen" (chat.qwen.ai) | "zai" (chat.z.ai). Qwen/z.ai tabs answer directly in chat and cannot call MCP tools.'),
+      system_prompt: z.string().optional().describe('Additional specialist instructions injected on the worker\'s first task (appended after the role persona)'),
+      activate: z.boolean().optional().describe('Focus the new tab in REV Browser (default: false)'),
+      adopt_tab_id: z.string().optional().describe('Optional existing tab ID to adopt as the sub-agent tab instead of opening a new one (provider is auto-detected from the tab URL if omitted). Fails if the tab belongs to another agent; clears Master role if the tab was Master.'),
+      max_agents: z.number().int().min(1).max(16).optional().describe('Raise the concurrent sub-agent cap (default: 1). Exceeding the cap returns an error listing active agents.'),
+      reuse_role: z.boolean().optional().describe('Opt-in: reuse an existing agent with the same specialist role (default: false — always spawn under the requested name).'),
+    },
+    READ_ONLY,
+    async ({ name, role, provider, system_prompt, activate, adopt_tab_id, max_agents, reuse_role }) =>
       asJson(
         await browserRpc.call('agent.spawn', {
           name,
           role,
+          provider,
           systemPrompt: system_prompt,
           activate,
           adoptTabId: adopt_tab_id,
           maxAgents: max_agents,
+          reuseRole: reuse_role,
         })
       )
   );
@@ -1184,11 +1202,11 @@ function registerAgentIdeTools(server, options = {}) {
   registerTool(
     server,
     'agent_assign',
-    'Assign a task or follow-up message to a spawned Gemini sub-agent tab. Returns immediately (non-blocking) so you can dispatch multiple workers in parallel; monitor progress with agent_status.',
+    'Assign a task or follow-up message to a spawned sub-agent tab (Gemini, Qwen, or z.ai). Returns immediately (non-blocking) so you can dispatch multiple workers in parallel; monitor progress with agent_status and wait for the pushed [SWARM EVENT - SUB-AGENT REPORT]. Note: new_chat=true is currently ignored — the task is sent into the existing chat (close and re-spawn the agent for a fresh chat).',
     {
       name: z.string().describe('Name of the spawned sub-agent'),
       task: z.string().describe('Clear task instructions, target files, and definition of done'),
-      new_chat: z.boolean().optional().describe('Start a fresh Gemini chat in this worker tab before sending (default: false)'),
+      new_chat: z.boolean().optional().describe('Currently ignored: the task is always sent to the existing chat; close and re-spawn for a new chat'),
     },
     READ_ONLY,
     async ({ name, task, new_chat }) =>
@@ -1244,7 +1262,7 @@ function registerAgentIdeTools(server, options = {}) {
   registerTool(
     server,
     'agent_list',
-    'List all active Gemini sub-agent tabs with their roles, models, statuses, and current tasks.',
+    'List all active Gemini/Qwen/z.ai sub-agent tabs with their role, role source, specialist, provider, model, status, and current task.',
     {},
     READ_ONLY,
     async () => asJson(await browserRpc.call('agent.list'))
@@ -1505,11 +1523,11 @@ function registerAgentIdeTools(server, options = {}) {
   registerTool(
     server,
     'goal_grade',
-    'Grade a goal as PASS, REVISE, or FAIL with CAS expected_revision. PASS disarms loop continuation; REVISE optionally auto-assigns the next round under max_rounds.',
+    'Grade a goal as PASS, REVISE, FAIL, or BLOCKED with CAS expected_revision. PASS disarms loop continuation; REVISE optionally auto-assigns the next round under max_rounds; FAIL/BLOCKED close the goal and disarm the loop.',
     {
       goal_id: z.string().describe('Target goal ID'),
       expected_revision: z.number().int().min(0).describe('Expected current goal revision for CAS check'),
-      verdict: z.enum(['PASS', 'REVISE', 'FAIL']).describe('Master grading decision'),
+      verdict: z.enum(['PASS', 'REVISE', 'FAIL', 'BLOCKED']).describe('Master grading decision'),
       score: z.number().min(0).max(100).nullable().optional().describe('Optional numeric score'),
       missing_criteria: z.array(z.string()).optional().describe('Criteria not yet satisfied'),
       feedback: z.string().optional().describe('Grading feedback or revision guidance'),

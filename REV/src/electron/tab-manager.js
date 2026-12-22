@@ -765,6 +765,39 @@ class TabManager {
     `);
   }
 
+  async humanClick({ selector, tabId }) {
+    const tab = this.getTab(tabId);
+    const info = await tab.webContents.executeJavaScript(`
+      (() => {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        if (!el) throw new Error('Element not found: ' + ${JSON.stringify(selector)});
+        el.scrollIntoView({ block: 'center', inline: 'center' });
+        const r = el.getBoundingClientRect();
+        return {
+          tag: el.tagName.toLowerCase(),
+          text: (el.innerText || '').trim().slice(0, 100),
+          hasBox: r && r.width > 0 && r.height > 0,
+          x: r ? r.left + r.width * (0.35 + Math.random() * 0.3) : 0,
+          y: r ? r.top + r.height * (0.35 + Math.random() * 0.3) : 0,
+        };
+      })()
+    `, true);
+    if (!info?.hasBox) {
+      return await this.click({ selector, tabId });
+    }
+    const x = Math.round(info.x);
+    const y = Math.round(info.y);
+    const rand = (min, max) => Math.floor(min + Math.random() * (max - min));
+    tab.webContents.sendInputEvent({ type: 'mouseMove', x: Math.max(1, x - rand(4, 14)), y: Math.max(1, y - rand(3, 10)) });
+    await new Promise((r) => setTimeout(r, rand(25, 65)));
+    tab.webContents.sendInputEvent({ type: 'mouseMove', x, y });
+    await new Promise((r) => setTimeout(r, rand(20, 55)));
+    tab.webContents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
+    await new Promise((r) => setTimeout(r, rand(35, 85)));
+    tab.webContents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+    return { clicked: true, trusted: true, tag: info.tag, text: info.text };
+  }
+
   async click({ selector, tabId }) {
     const tab = this.getTab(tabId);
     return await tab.webContents.executeJavaScript(`
@@ -942,7 +975,8 @@ class TabManager {
   async typeText({ text, selector, tabId }) {
     const tab = this.getTab(tabId);
     if (selector) {
-      await this.click({ selector, tabId });
+      await this.humanClick({ selector, tabId });
+      await new Promise((r) => setTimeout(r, 60 + Math.floor(Math.random() * 90)));
     }
     await tab.webContents.insertText(String(text));
     return { typed: true, length: String(text).length };

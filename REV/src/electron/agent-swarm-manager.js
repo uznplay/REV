@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { workspace } = require('../platform/workspace');
+const roleLibrary = require('./agent-role-library');
 
 const GEMINI_APP_URL = 'https://gemini.google.com/devmode';
 const REV_AGENT_IDE_MENTION = '@Rev Agent Ide';
@@ -18,15 +19,17 @@ const MASTER_MENTION_TEXT = '@Rev Agent Ide';
 const MASTER_MENTION_RE = /@\s*rev\s+agent\s+ide\b/i;
 
 const AUTO_PREFIX_RE_SOURCE =
-  '^(?:role:\\s*(?:master\\s*agent|agent\\s*tổng)\\s*)?(?:\\[(?:master\\s*agent|agent\\s*tổng)\\]\\s*)?(?:yêu\\s*cầu\\s*sử\\s*dụng\\s*subagent\\s*để\\s*làm\\s*việc[^\\n@]*|chế\\s*độ\\s*tự\\s*làm[^\\n@]*|\\[\\s*(?:giao\\s*việc\\s*cho\\s*subagent|tự\\s*làm)\\s*\\])?\\s*(?:(?:@\\s*)?rev\\s+agent\\s+ide\\b\\s*)?$';
+  '^(?:role:\\s*(?:master\\s*agent|agent\\s*tổng)\\s*)?(?:\\[(?:master\\s*agent|agent\\s*tổng)\\]\\s*)?(?:(?:yêu\\s*cầu\\s*sử\\s*dụng\\s*subagent\\s*để\\s*làm\\s*việc|chế\\s*độ\\s*tự\\s*làm)[^\\n@]*|\\[\\s*(?:giao\\s*việc\\s*cho\\s*subagent|tự\\s*làm)\\s*\\])?\\s*(?:(?:@[\\s\\u200b-\\u200d]*)?rev[\\s\\u200b-\\u200d]+agent[\\s\\u200b-\\u200d]+ide\\b[\\s\\u200b-\\u200d]*)*$';
 
-function ensureMasterAgentPrefix(text) {
+function ensureMasterAgentPrefix(text, providerCfg = null) {
+  const cfg = providerCfg || getProvider('gemini');
   const raw = String(text ?? '').trim();
   const withRole = !raw
     ? MASTER_AGENT_PREFIX
     : MASTER_AGENT_RE.test(raw)
       ? raw
       : `${MASTER_AGENT_PREFIX}\n\n${raw}`;
+  if (!cfg.requiresMcpMention) return withRole;
   if (MASTER_MENTION_RE.test(withRole)) return withRole;
   return `${withRole}\n${MASTER_MENTION_TEXT}`;
 }
@@ -38,17 +41,223 @@ function ensureRevAgentIdeMention(text) {
   return `${REV_AGENT_IDE_MENTION}\n\n${raw}`;
 }
 
+const PROVIDER_DEFS = {
+  gemini: {
+    id: 'gemini',
+    label: 'Gemini',
+    url: GEMINI_APP_URL,
+    urlMatch: /^https:\/\/gemini\.google\.com\//i,
+    requiresMcpMention: true,
+    composerKind: 'contenteditable',
+    composerSelector:
+      'rich-textarea .ql-editor[contenteditable="true"], .ql-editor[role="textbox"][contenteditable="true"], div[role="textbox"][contenteditable="true"]',
+    composerHostSelector: 'rich-textarea, .input-area, [class*="input-box"], [class*="chat-input"], [class*="composer"]',
+    sendSelector:
+      'button.send-button, button[data-test-id="send-button"], .input-area-container button[aria-label*="Send" i], .input-area-container button[aria-label*="Gửi" i], input-container button[aria-label*="Send" i], input-container button[aria-label*="Gửi" i]',
+    stopSelector: 'button[aria-label*="Stop" i], button[aria-label*="Dừng" i]',
+    responseSelector: 'model-response',
+    extractSelector: '.markdown, message-content',
+    busyExtraSelector:
+      'model-response .markdown[aria-busy="true"], model-response [aria-busy="true"], model-response mat-progress-bar, model-response .loading-indicator, model-response .thinking-indicator, .response-streaming',
+    supportsEnterFallback: true,
+    hasPermissionBanner: true,
+    hasAgeModal: false,
+  },
+  qwen: {
+    id: 'qwen',
+    label: 'Qwen',
+    url: 'https://chat.qwen.ai/',
+    urlMatch: /^https:\/\/chat\.qwen\.ai\//i,
+    requiresMcpMention: false,
+    composerKind: 'textarea',
+    composerSelector: 'textarea.message-input-textarea',
+    composerHostSelector: '.message-input-editor, .message-input-container, [class*="message-input"]',
+    sendSelector:
+      '.message-input-right-button-send button, button.send-button[aria-label="Send" i], .chat-prompt-send-button button, button[aria-label="Send" i]',
+    stopSelector: 'button.stop-button, button[aria-label*="Stop" i], button[aria-label*="Dừng" i]',
+    responseSelector: '.qwen-chat-message-assistant',
+    extractSelector: '.qwen-markdown, .response-message-content.t2t.phase-answer, .response-message-content, .chat-response-message',
+    busyExtraSelector: '.response-loading, .qwen-lottie-web',
+    supportsEnterFallback: false,
+    hasPermissionBanner: false,
+    hasAgeModal: true,
+  },
+  zai: {
+    id: 'zai',
+    label: 'z.ai',
+    url: 'https://chat.z.ai/',
+    urlMatch: /^https:\/\/chat\.z\.ai\//i,
+    requiresMcpMention: false,
+    composerKind: 'textarea',
+    composerSelector: 'textarea#chat-input',
+    composerHostSelector: '.messageInputContainer, #chat-input-container, [class*="messageInput"]',
+    sendSelector: 'button#send-message-button, button[aria-label="Send Message" i], button[aria-label*="Send" i]',
+    stopSelector: 'button[aria-label="Stop" i], button[aria-label*="Stop" i], button[aria-label*="Dừng" i]',
+    responseSelector: '#messages-container .chat-assistant, .chat-assistant',
+    extractSelector: '.chat-markdown, .markdown-prose',
+    busyExtraSelector: '[data-slot="agent-thinking"], [role="status"][aria-label="Loading..."]',
+    supportsEnterFallback: false,
+    hasPermissionBanner: false,
+    hasAgeModal: false,
+    // z.ai can boot with an A/B preview model (e.g. "x-preview-l") that this session cannot use:
+    // the Send button stays disabled forever even with text in the composer. Guard + auto-pick a real model.
+    modelSelector: '[id^="model-selector-input"]',
+    blockedModelRe: 'x-preview',
+    modelFallbacks: ['GLM-5.3-Flash', 'GLM-5.3', 'GLM-5.4'],
+    capacityRe: 'currently at capacity|peak hours',
+  },
+};
+
+function normalizeProviderName(value) {
+  const raw = String(value || '').trim().toLowerCase().replace(/\s+/g, '');
+  if (!raw) return null;
+  if (raw === 'gemini' || raw === 'google' || raw === 'gemini-web') return 'gemini';
+  if (raw === 'qwen' || raw === 'qwen.ai' || raw === 'chat.qwen.ai' || raw === 'tongyi') return 'qwen';
+  if (raw === 'zai' || raw === 'z.ai' || raw === 'z-ai' || raw === 'glm' || raw === 'zhipu' || raw === 'chat.z.ai') return 'zai';
+  return null;
+}
+
+function getProvider(value) {
+  const normalized = normalizeProviderName(value);
+  if (value !== undefined && value !== null && String(value).trim() !== '' && !normalized) {
+    throw new Error(`Unsupported provider "${value}". Supported providers: ${Object.keys(PROVIDER_DEFS).join(', ')}.`);
+  }
+  return PROVIDER_DEFS[normalized || 'gemini'];
+}
+
+function composerJs(cfg) {
+  if (cfg.composerKind === 'textarea') {
+    return `
+      const __revComposer = () => document.querySelector(${JSON.stringify(cfg.composerSelector)});
+      const __revComposerText = (el) => (el ? String(el.value || '') : '').trim();
+      const __revSetComposer = (el, text) => {
+        if (!el) return false;
+        el.focus();
+        const val = String(text);
+        // Use execCommand so the browser emits trusted input events that React-controlled
+        // SPAs (z.ai / Qwen) accept; a synthetic InputEvent leaves z.ai's send a silent no-op.
+        try {
+          el.setSelectionRange(0, String(el.value || '').length);
+          document.execCommand('delete');
+          document.execCommand('insertText', false, val);
+        } catch {}
+        if (String(el.value || '').trim() === val.trim()) return true;
+        const proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+        const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+        if (desc && desc.set) desc.set.call(el, val);
+        else el.value = val;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      };
+    `;
+  }
+  return `
+    const __revComposer = () => document.querySelector(${JSON.stringify(cfg.composerSelector)});
+    const __revComposerText = (el) => (el ? (el.innerText || el.textContent || '') : '').trim();
+    const __revSetComposer = (el, text) => {
+      if (!el) return false;
+      el.focus();
+      const lines = String(text).split(/\\r?\\n/);
+      el.replaceChildren(...lines.map((l) => {
+        const p = document.createElement('p');
+        if (l) p.textContent = l;
+        else p.appendChild(document.createElement('br'));
+        return p;
+      }));
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
+      return true;
+    };
+  `;
+}
+
+function busyJs(cfg) {
+  return `
+    const __revVisible = (el) => Boolean(el && (el.offsetParent !== null || el.getClientRects().length > 0));
+    const __revIsBusy = () => {
+      const stopBtn = document.querySelector(${JSON.stringify(cfg.stopSelector)});
+      if (__revVisible(stopBtn)) return true;
+      return [...document.querySelectorAll(${JSON.stringify(cfg.busyExtraSelector)})].some(__revVisible);
+    };
+  `;
+}
+
+function responseJs(cfg) {
+  return `
+    const __revResponses = () => [...document.querySelectorAll(${JSON.stringify(cfg.responseSelector)})];
+    const __revExtract = (el) => {
+      if (!el) return '';
+      const md = el.querySelector(${JSON.stringify(cfg.extractSelector)}) || el;
+      const clone = md.cloneNode(true);
+      clone.querySelectorAll('button, svg, mat-icon, .code-block-decoration, .follow-up-chips, [data-test-id*="suggested"], .copy-response-button').forEach((x) => x.remove());
+      return (clone.innerText || clone.textContent || '').trim();
+    };
+  `;
+}
+
+function sendJs(cfg) {
+  return `
+    const __revTrySend = () => {
+      const candidates = document.querySelectorAll(${JSON.stringify(cfg.sendSelector)});
+      for (const b of candidates) {
+        if (!b || b.tagName !== 'BUTTON') continue;
+        const lbl = (b.getAttribute('aria-label') || '').toLowerCase();
+        if (lbl.includes('feedback') || lbl.includes('phản hồi') || lbl.includes('stop') || lbl.includes('dừng')) continue;
+        if (b.disabled || b.getAttribute('aria-disabled') === 'true') continue;
+        if (b.offsetParent === null && b.getClientRects().length === 0) continue;
+        b.click();
+        return true;
+      }
+      return false;
+    };
+  `;
+}
+
+function ageModalJs(cfg) {
+  if (!cfg.hasAgeModal) return 'const __revDismissAgeModal = () => false;';
+  return `
+    const __revDismissAgeModal = () => {
+      const modal = document.querySelector('.ant-modal');
+      if (!modal || (modal.offsetParent === null && modal.getClientRects().length === 0)) return false;
+      const buttons = [...modal.querySelectorAll('button')];
+      const btn =
+        buttons.find((b) => /continue/i.test((b.textContent || '').trim()) || b.classList.contains('qwen-chat-v2-btn-black')) ||
+        buttons.find((b) => !b.disabled && (b.textContent || '').trim().length > 0);
+      if (btn) {
+        btn.click();
+        return true;
+      }
+      return false;
+    };
+  `;
+}
+
 function buildSubAgentPrompt(agent, task) {
+  const provider = getProvider(agent?.provider);
   const cleanTask = String(task ?? '').trim();
   const roleHeader = `Role: SubAgent (${agent.name} / ${agent.role})`;
+  const leafRule =
+    'You are a LEAF WORKER: do NOT spawn or coordinate other sub-agents (never call agent_spawn, agent_assign, agent_loop_control, or goal_* tools). Complete this assigned task yourself and report back.';
+  const execRule = provider.requiresMcpMention
+    ? `${leafRule} Execute completely using Rev Agent Ide MCP tools. Do NOT stop early to ask permission for next steps and do NOT do bare-minimum / partial work ("làm đủ hoặc ít hơn" / "chỉ làm đủ hoặc thiếu"). First analyze what a complete real-world app/system in this domain actually has and needs ("xem nó có gì, như nào mới là đạt yêu cầu"), then build and verify beyond the bare minimum ("làm đầy đủ và vượt mức tối thiểu cần thiết" — full end-to-end flows, edge cases, and real verification). When a tool asks permission, wait for auto-approval and finish your work before reporting thorough evidence via [SWARM EVENT - SUB-AGENT REPORT] chat report. End your final reply with a concise status summary: DONE or BLOCKED + exact files/commands verified.`
+    : `${leafRule} Execute completely and answer directly in this chat (you have no file/terminal tools in this browser chat). Do NOT stop early to ask permission and do NOT give bare-minimum / partial work. Analyze what a complete real-world answer requires, cover full scope, edge cases, and concrete verification steps. End your final reply with a concise status summary: DONE or BLOCKED + key findings/evidence.`;
+  const depthRule = provider.requiresMcpMention
+    ? 'You are a leaf worker — do not spawn or delegate to other sub-agents. Do NOT settle for bare-minimum or partial scope: verify real-world domain completeness, edge cases, and concrete evidence before reporting via [SWARM EVENT - SUB-AGENT REPORT].'
+    : 'You are a leaf worker — do not spawn or delegate to other sub-agents. Do NOT settle for bare-minimum or partial scope: cover full real-world scope, edge cases, and concrete evidence before your final reply.';
+  let compactSysPrompt = agent.systemPrompt ? String(agent.systemPrompt) : '';
+  if (!provider.requiresMcpMention && compactSysPrompt.length > 1600) {
+    const cut = compactSysPrompt.slice(0, 1600);
+    const lastNl = cut.lastIndexOf('\n');
+    compactSysPrompt = (lastNl > 800 ? cut.slice(0, lastNl) : cut).trim();
+  }
   const body =
-    agent.turns === 0 && agent.systemPrompt
-      ? `${roleHeader}\n${agent.systemPrompt}\n\n[ASSIGNED TASK]\n${cleanTask}\n\n[EXECUTION RULE]\nExecute completely using Rev Agent Ide MCP tools. Do NOT stop early to ask permission for next steps and do NOT do bare-minimum / partial work ("làm đủ hoặc ít hơn" / "chỉ làm đủ hoặc thiếu"). First analyze what a complete real-world app/system in this domain actually has and needs ("xem nó có gì, như nào mới là đạt yêu cầu"), then build and verify beyond the bare minimum ("làm đầy đủ và vượt mức tối thiểu cần thiết" — full end-to-end flows, edge cases, and real verification). When a tool asks permission, wait for auto-approval and finish your work before reporting thorough evidence via [SWARM EVENT - SUB-AGENT REPORT] chat report. End your final reply with a concise status summary: DONE or BLOCKED + exact files/commands verified.`
-      : `${roleHeader}\n\n${cleanTask}\n\n[DEPTH REMINDER]\nDo NOT settle for bare-minimum or partial scope: verify real-world domain completeness, edge cases, and concrete evidence before reporting via [SWARM EVENT - SUB-AGENT REPORT].`;
-  return ensureRevAgentIdeMention(body);
+    agent.turns === 0 && compactSysPrompt
+      ? `${roleHeader}\n${compactSysPrompt}\n\n[ASSIGNED TASK]\n${cleanTask}\n\n[EXECUTION RULE]\n${execRule}`
+      : `${roleHeader}\n\n${cleanTask}\n\n[DEPTH REMINDER]\n${depthRule}`;
+  return provider.requiresMcpMention ? ensureRevAgentIdeMention(body) : body;
 }
 
 function buildPeerPrompt(agent, task, scope) {
+  const provider = getProvider(agent?.provider);
   const cleanTask = String(task ?? '').trim();
   const cleanScope = String(scope ?? '').trim();
   const lines = [
@@ -64,10 +273,13 @@ function buildPeerPrompt(agent, task, scope) {
     cleanTask,
     '',
     '[INSTRUCTIONS]',
-    '- Use Rev Agent Ide MCP tools directly to inspect, analyze, edit, or verify within your scope.',
+    provider.requiresMcpMention
+      ? '- Use Rev Agent Ide MCP tools directly to inspect, analyze, edit, or verify within your scope.'
+      : '- Answer directly in this chat with your best analysis or implementation for your scope (you have no MCP tools here).',
     '- Keep your final response concise, structured, and evidence-backed (files changed, key findings, or command outputs) so Antigravity can integrate it immediately.'
   );
-  return ensureRevAgentIdeMention(lines.join('\n'));
+  const body = lines.join('\n');
+  return provider.requiresMcpMention ? ensureRevAgentIdeMention(body) : body;
 }
 
 const REV_SRC_DIR = path.join(workspace.appDir, 'src');
@@ -88,6 +300,32 @@ const ROLE_PRESETS = {
 };
 
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Resolves a specialist persona for a role string, Claude-subagent style:
+// 1. built-in REV presets (omniroute / rev-browser / extension / qa)
+// 2. the markdown specialist library (claude-code-subagents-main: debugger, code-reviewer, ...)
+// 3. custom/plain role with no preset prompt
+function resolveRolePrompt(role, providerCfg) {
+  const rawRole = String(role || '').trim();
+  const lower = rawRole.toLowerCase();
+  const basePreset = ROLE_PRESETS[lower] || '';
+  if (basePreset) {
+    const preset =
+      !providerCfg.requiresMcpMention
+        ? `${basePreset}\nNote: This provider chat (${providerCfg.label}) has no MCP/file/terminal tools. Act as an advisory specialist and answer directly.`
+        : basePreset;
+    return { preset, roleSource: 'preset', roleKey: null };
+  }
+  if (!rawRole) return { preset: '', roleSource: null, roleKey: null };
+  const libraryPrompt = roleLibrary.buildRoleSystemPrompt(rawRole, {
+    hasMcpTools: Boolean(providerCfg.requiresMcpMention),
+    providerLabel: providerCfg.label,
+  });
+  if (libraryPrompt) {
+    return { preset: libraryPrompt, roleSource: 'library', roleKey: roleLibrary.normalizeRoleKey(rawRole) };
+  }
+  return { preset: '', roleSource: lower !== 'general' ? 'custom' : null, roleKey: null };
+}
 
 function safeLog(level, ...args) {
   const method = level === 'warn' || level === 'error' ? level : 'log';
@@ -130,10 +368,32 @@ class AgentSwarmManager {
     this._startWatcher();
   }
 
+  _detectProviderFromUrl(url) {
+    const raw = String(url || '');
+    if (!raw) return null;
+    for (const cfg of Object.values(PROVIDER_DEFS)) {
+      if (cfg.urlMatch.test(raw)) return cfg.id;
+    }
+    return null;
+  }
+
+  _getTabProvider(tabId) {
+    try {
+      const tab = this.tabManager.listTabs().find((t) => t.id === tabId);
+      return this._detectProviderFromUrl(tab?.url) || 'gemini';
+    } catch {
+      return 'gemini';
+    }
+  }
+
   _bindTabReloadRolePersistence() {
     if (!this.tabManager || !this.tabManager.onTabLoadedListeners) return;
     this.tabManager.onTabLoadedListeners.add((tabId, url) => {
-      if (!String(url || '').startsWith('https://gemini.google.com/')) return;
+      if (!this._detectProviderFromUrl(url)) return;
+      if (/^https:\/\/gemini\.google\.com\/devmode/i.test(String(url || ''))) {
+        setTimeout(() => this._autoPickDevModeApp(tabId).catch(() => {}), 800);
+        setTimeout(() => this._autoPickDevModeApp(tabId).catch(() => {}), 2200);
+      }
       // Re-apply role flags & badge automatically whenever a Master or Sub-Agent tab reloads or navigates
       setTimeout(() => {
         if (this.loopConfig.masterTabId && this.loopConfig.masterTabId === tabId) {
@@ -177,12 +437,51 @@ class AgentSwarmManager {
 
   popMasterEvent() {
     const evt = this.pendingMasterEvents.shift() || null;
-    if (evt && evt.prompt && this.pendingRevWakePrompts.length > 0) {
-      this.pendingRevWakePrompts = this.pendingRevWakePrompts.filter(
-        (item) => (typeof item === 'string' ? item : item?.prompt) !== evt.prompt
-      );
+    if (evt) {
+      this.pendingRevWakePrompts = this.pendingRevWakePrompts.filter((item) => {
+        if (typeof item === 'string') return item !== evt.prompt;
+        if (!item) return false;
+        if (evt.id && item.eventId === evt.id) return false;
+        return item.prompt !== evt.prompt;
+      });
     }
     return evt;
+  }
+
+  _pushMasterEvent({ masterTabId = null, agents = [], prompt, eventId = null } = {}) {
+    const id = eventId || `evt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    this.pendingMasterEvents.push({
+      id,
+      at: new Date().toISOString(),
+      masterTabId,
+      agents,
+      prompt,
+    });
+    while (this.pendingMasterEvents.length > 25) {
+      const dropped = this.pendingMasterEvents.shift();
+      // Keep the wake queue consistent with the events queue (never leave orphaned prompts)
+      this.pendingRevWakePrompts = this.pendingRevWakePrompts.filter((item) => {
+        if (!dropped) return true;
+        if (typeof item === 'string') return item !== dropped.prompt;
+        if (!item) return false;
+        if (dropped.id && item.eventId === dropped.id) return false;
+        return item.prompt !== dropped.prompt;
+      });
+      if (dropped) {
+        safeLog(
+          'warn',
+          `[REV Swarm] pendingMasterEvents overflow (>25); dropped oldest event ${dropped.id} (${(dropped.agents || []).join(', ') || 'unknown agents'}).`
+        );
+      }
+    }
+    return id;
+  }
+
+  _dropMasterEventForPrompt(prompt, eventId = null) {
+    const idx = this.pendingMasterEvents.findIndex(
+      (evt) => evt && ((eventId && evt.id === eventId) || (prompt && evt.prompt === prompt))
+    );
+    if (idx !== -1) this.pendingMasterEvents.splice(idx, 1);
   }
 
   _loadGoalsFromDisk() {
@@ -565,30 +864,351 @@ class AgentSwarmManager {
 
   async _isTabBusyOrTyping(tabId) {
     try {
+      const cfg = getProvider(this._getTabProvider(tabId));
       return await this.tabManager.evaluate(
         `
-        const stopBtn = document.querySelector('button[aria-label*="Stop" i], button[aria-label*="Dừng" i]');
-        const sendBtn = document.querySelector('button[aria-label*="Send" i], button[aria-label*="Gửi" i], button.send-button, button[data-test-id="send-button"]');
-        const ed = document.querySelector('rich-textarea .ql-editor[contenteditable="true"], .ql-editor[role="textbox"][contenteditable="true"], div[role="textbox"][contenteditable="true"]');
-        const draftText = ed ? (ed.innerText || ed.textContent || '').trim() : '';
+        ${composerJs(cfg)}
+        ${busyJs(cfg)}
+        const ed = __revComposer();
+        const draftText = __revComposerText(ed);
         const isOnlyAutoPrefix =
           draftText.length > 0 &&
-          new RegExp(${JSON.stringify(AUTO_PREFIX_RE_SOURCE)}, 'i').test(draftText);
+          ${cfg.requiresMcpMention ? `new RegExp(${JSON.stringify(AUTO_PREFIX_RE_SOURCE)}, 'i').test(draftText)` : 'false'};
         const hasDraft = draftText.length > 0 && !isOnlyAutoPrefix;
-        const busyDom = Boolean(
-          document.querySelector('model-response .markdown[aria-busy="true"]') ||
-          document.querySelector('model-response [aria-busy="true"]') ||
-          document.querySelector('model-response mat-progress-bar, model-response .loading-indicator, model-response .thinking-indicator, .response-streaming') ||
-          (stopBtn && stopBtn.offsetParent !== null) ||
-          (sendBtn && sendBtn.offsetParent === null && stopBtn)
-        );
-        return busyDom || hasDraft;
+        return Boolean(__revIsBusy() || hasDraft);
       `,
         tabId
       );
     } catch {
       return true;
     }
+  }
+
+  // Fills a provider composer. Textarea SPAs (z.ai / Qwen) keep their own React draft state that
+  // ignores synthetic input events and silently makes Send a no-op, so type through webContents.insertText
+  // (trusted input) and only fall back to the scripted setter if the text did not land.
+  async _fillComposer(tabId, cfg, text) {
+    const value = String(text);
+    if (cfg.composerKind === 'textarea') {
+      await this.tabManager.evaluate(
+        `
+        const ed = document.querySelector(${JSON.stringify(cfg.composerSelector)});
+        if (!ed) return false;
+        ed.focus();
+        try {
+          ed.setSelectionRange(0, String(ed.value || '').length);
+          document.execCommand('delete');
+        } catch {}
+        if (String(ed.value || '')) {
+          const proto = ed.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+          const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+          if (desc && desc.set) desc.set.call(ed, '');
+          else ed.value = '';
+          ed.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        return true;
+        `,
+        tabId
+      );
+      await this.tabManager.typeText({ text: value, selector: cfg.composerSelector, tabId });
+      await delay(100);
+      return await this.tabManager.evaluate(
+        `
+        ${composerJs(cfg)}
+        const ed = __revComposer();
+        if (!ed) return false;
+        if (__revComposerText(ed) === ${JSON.stringify(value.trim())}) return true;
+        return __revSetComposer(ed, ${JSON.stringify(value)});
+        `,
+        tabId
+      );
+    }
+    return await this.tabManager.evaluate(
+      `
+      ${composerJs(cfg)}
+      const ed = __revComposer();
+      return ed ? __revSetComposer(ed, ${JSON.stringify(value)}) : false;
+      `,
+      tabId
+    );
+  }
+
+  async _sendPromptNow(tabId, cfg, expectedText = '') {
+    const deadline = Date.now() + 14000;
+    const snippet = String(expectedText || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    const verifyJs = `
+      ${composerJs(cfg)}
+      ${busyJs(cfg)}
+      const ed = __revComposer();
+      const draft = ed ? __revComposerText(ed).trim() : '';
+      const bodyText = String((document.body && document.body.innerText) || '');
+      const normalizedBody = bodyText.replace(/\\s+/g, ' ');
+      let inPage = false;
+      if (${JSON.stringify(snippet.length >= 12)}) {
+        inPage = normalizedBody.includes(${JSON.stringify(snippet)});
+      }
+      const queued = /\\bQueued\\s+\\d+\\/\\d+\\b/i.test(normalizedBody) &&
+        [...document.querySelectorAll('button')].some((b) => /^(resume queue|send now)$/i.test((b.innerText || '').trim()));
+      return { hasComposer: Boolean(ed), draftLen: draft.length, busy: __revIsBusy(), inPage, queued };
+    `;
+    const resumeQueueJs = `
+      const resumeBtn = [...document.querySelectorAll('button')].find(
+        (b) => !b.disabled && /^(resume queue|send now)$/i.test((b.innerText || '').trim())
+      );
+      if (resumeBtn) {
+        resumeBtn.click();
+        return true;
+      }
+      return false;
+    `;
+    const confirmed = (state) =>
+      Boolean(state && (state.busy || state.inPage || state.queued || (state.hasComposer && state.draftLen === 0)));
+    // Give React-based composers (Qwen, z.ai) a natural human-like pause before clicking Send.
+    await delay(550 + Math.floor(Math.random() * 450));
+    let sendClicks = 0;
+    const maxSendClicks = 2;
+    while (Date.now() < deadline) {
+      try {
+        const preState = await this.tabManager.evaluate(verifyJs, tabId);
+        if (sendClicks > 0 && confirmed(preState)) {
+          if (preState.queued) {
+            await this.tabManager.evaluate(resumeQueueJs, tabId).catch(() => false);
+          }
+          return 'clicked';
+        }
+        if (sendClicks >= maxSendClicks) {
+          await delay(450);
+          continue;
+        }
+        const res = await this.tabManager.evaluate(
+          `
+          ${composerJs(cfg)}
+          ${sendJs(cfg)}
+          ${ageModalJs(cfg)}
+          ${
+            cfg.capacityRe
+              ? `if ([...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].some((d) => new RegExp(${JSON.stringify(cfg.capacityRe)}, 'i').test(d.innerText || ''))) return 'capacity';`
+              : ''
+          }
+          if (__revDismissAgeModal()) return 'modal';
+          const __sendCandidates = document.querySelectorAll(${JSON.stringify(cfg.sendSelector)});
+          for (const b of __sendCandidates) {
+            if (!b || b.tagName !== 'BUTTON') continue;
+            const lbl = (b.getAttribute('aria-label') || '').toLowerCase();
+            if (lbl.includes('feedback') || lbl.includes('phản hồi') || lbl.includes('stop') || lbl.includes('dừng')) continue;
+            if (b.disabled || b.getAttribute('aria-disabled') === 'true') continue;
+            const r = b.getBoundingClientRect();
+            if (r && r.width > 0 && r.height > 0) {
+              return {
+                action: 'need_human_click',
+                x: r.left + r.width * (0.35 + Math.random() * 0.3),
+                y: r.top + r.height * (0.35 + Math.random() * 0.3),
+              };
+            }
+          }
+          if (__revTrySend()) return 'clicked';
+          ${
+            cfg.supportsEnterFallback
+              ? `const ed = __revComposer();
+          if (ed) {
+            ed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+            return 'enter';
+          }`
+              : ''
+          }
+          return 'wait';
+        `,
+          tabId
+        );
+        let effectiveRes = res;
+        if (res && typeof res === 'object' && res.action === 'need_human_click') {
+          const tab = this.tabManager.getTab(tabId);
+          const x = Math.round(res.x);
+          const y = Math.round(res.y);
+          tab.webContents.sendInputEvent({ type: 'mouseMove', x: Math.max(1, x - 6), y: Math.max(1, y - 4) });
+          await delay(30 + Math.floor(Math.random() * 40));
+          tab.webContents.sendInputEvent({ type: 'mouseMove', x, y });
+          await delay(25 + Math.floor(Math.random() * 35));
+          tab.webContents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
+          await delay(40 + Math.floor(Math.random() * 50));
+          tab.webContents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+          effectiveRes = 'clicked';
+        }
+        if (effectiveRes === 'modal') {
+          await delay(800);
+          const stillHasDraft = await this.tabManager.evaluate(
+            `${composerJs(cfg)} const ed = __revComposer(); return Boolean(ed && __revComposerText(ed).length > 0);`,
+            tabId
+          );
+          if (!stillHasDraft) return 'modal_sent';
+          continue;
+        }
+        if (effectiveRes === 'capacity') return 'capacity';
+        if (effectiveRes === 'clicked' || effectiveRes === 'enter') {
+          sendClicks += 1;
+          if (cfg.hasAgeModal) {
+            await delay(500);
+            const modalRes = await this.tabManager.evaluate(
+              `${ageModalJs(cfg)} return __revDismissAgeModal() ? 'modal' : 'none';`,
+              tabId
+            );
+            if (modalRes === 'modal') {
+              await delay(800);
+            }
+          }
+          // Confirm the send took effect without spamming extra clicks while SPA settles.
+          const confirmUntil = Math.min(deadline, Date.now() + 4500);
+          while (Date.now() < confirmUntil) {
+            await delay(500);
+            try {
+              const state = await this.tabManager.evaluate(verifyJs, tabId);
+              if (confirmed(state)) {
+                if (state.queued) {
+                  await this.tabManager.evaluate(resumeQueueJs, tabId).catch(() => false);
+                }
+                return effectiveRes;
+              }
+            } catch {
+              // Navigation may invalidate the execution context; keep polling.
+            }
+          }
+          continue;
+        }
+        await delay(250);
+      } catch {
+        await delay(250);
+      }
+    }
+    // Final check: the composer may have emptied / the prompt may have rendered right at the deadline.
+    try {
+      const state = await this.tabManager.evaluate(verifyJs, tabId);
+      if (confirmed(state)) {
+        if (state.queued) {
+          await this.tabManager.evaluate(resumeQueueJs, tabId).catch(() => false);
+        }
+        return 'clicked';
+      }
+    } catch {}
+    return 'failed';
+  }
+
+  // Qwen's SPA does not create a chat session on a bare "/" load, and its Send handler returns
+  // silently while no session exists (URL stays "/", no request, draft untouched). Clicking
+  // "New Chat" initializes the session client-side (URL stays "/" until the first send).
+  async _ensureQwenSession(tabId) {
+    try {
+      const prepared = await this.tabManager.evaluate(
+        `
+        const path = location.pathname;
+        const isTempRoute = /^\\/c\\/(new-chat|new-branch|guest|local)\\/?$/i.test(path);
+        if (/^\\/c\\/[^/]+/i.test(path) && !isTempRoute) return 'existing';
+        const btn =
+          document.querySelector('.new-chat') ||
+          document.querySelector('.sidebar-entry-fixed-list__item[aria-label="New Chat" i]') ||
+          [...document.querySelectorAll('[role="button"], .sidebar-entry-fixed-list__item')].find(
+            (el) => /^new chat$/i.test((el.getAttribute('aria-label') || el.innerText || '').trim())
+          );
+        if (!btn) return 'missing';
+        btn.click();
+        return 'clicked';
+        `,
+        tabId
+      );
+      if (prepared === 'clicked') await delay(800);
+      return prepared;
+    } catch {
+      return 'error';
+    }
+  }
+
+  // Ensures the provider tab can actually submit: some SPAs (e.g. z.ai) boot with an A/B preview model
+  // that is unavailable for the session, leaving the Send button permanently disabled.
+  async _ensureProviderReady(tabId, cfg, { excludeModel = '' } = {}) {
+    if (!cfg?.modelSelector) return null;
+    try {
+      const state = await this.tabManager.evaluate(
+        `
+        const sel = document.querySelector(${JSON.stringify(cfg.modelSelector)});
+        const text = sel ? (sel.innerText || '').trim() : '';
+        const id = sel ? String(sel.id || '') : '';
+        const blockedRe = new RegExp(${JSON.stringify(cfg.blockedModelRe || '')}, 'i');
+        const blocked = !sel ? false : blockedRe.test(text) || blockedRe.test(id);
+        let capacity = false;
+        const dlg = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].find((d) =>
+          new RegExp(${JSON.stringify(cfg.capacityRe || '')}, 'i').test(d.innerText || '')
+        );
+        if (dlg) {
+          capacity = true;
+          const cancel = [...dlg.querySelectorAll('button')].find((b) => /cancel|close|đóng|hủy/i.test((b.innerText || '').trim()));
+          if (cancel) cancel.click();
+        }
+        return { hasSelector: Boolean(sel), text, id, blocked, capacity };
+      `,
+        tabId
+      );
+      if (!state?.hasSelector) return null;
+      const currentRe = new RegExp(cfg.blockedModelRe || '', 'i');
+      let needSwitch = state.blocked;
+      if (state.capacity) {
+        // Model is at capacity: fall through to the next fallback model instead of retrying the same one
+        excludeModel = state.text;
+        needSwitch = true;
+      }
+      if (!needSwitch) return { switched: false, model: state.text };
+      if (currentRe.test(state.text) || currentRe.test(state.id)) excludeModel = state.text;
+      const picked = await this._pickFallbackModel(tabId, cfg, excludeModel);
+      return { switched: Boolean(picked), model: picked || state.text };
+    } catch {
+      return null;
+    }
+  }
+
+  async _pickFallbackModel(tabId, cfg, excludeModel = '') {
+    const fallbacks = Array.isArray(cfg.modelFallbacks) ? cfg.modelFallbacks : [];
+    if (!fallbacks.length) return '';
+    // Radix-style select triggers open on pointerdown, so emit the full pointer/mouse sequence.
+    const opened = await this.tabManager.evaluate(
+      `
+      const sel = document.querySelector(${JSON.stringify(cfg.modelSelector)});
+      if (!sel) return false;
+      const r = sel.getBoundingClientRect();
+      const o = { bubbles: true, cancelable: true, composed: true, view: window, button: 0, buttons: 1, detail: 1, pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+      sel.dispatchEvent(new PointerEvent('pointerdown', o));
+      sel.dispatchEvent(new PointerEvent('pointerup', o));
+      sel.dispatchEvent(new MouseEvent('mousedown', o));
+      sel.dispatchEvent(new MouseEvent('mouseup', o));
+      sel.dispatchEvent(new MouseEvent('click', o));
+      return true;
+    `,
+      tabId
+    );
+    if (!opened) return '';
+    await delay(600);
+    const excluded = String(excludeModel || '').toLowerCase();
+    const wanted = fallbacks.filter((m) => !excluded.includes(String(m).toLowerCase()));
+    const picked = await this.tabManager.evaluate(
+      `
+      const menu = document.querySelector('[role="menu"], [role="listbox"], [role="dialog"]');
+      if (!menu) return '';
+      for (const name of ${JSON.stringify(wanted)}) {
+        const el = [...menu.querySelectorAll('*')].find((e) => (e.textContent || '').trim() === name);
+        if (el) {
+          (el.closest('button, [role="menuitem"], [role="option"], li') || el).click();
+          return name;
+        }
+      }
+      return '';
+    `,
+      tabId
+    );
+    await delay(400);
+    await this.tabManager
+      .evaluate(
+        `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true })); return true;`,
+        tabId
+      )
+      .catch(() => {});
+    return picked || '';
   }
 
   async _sendWakeToMasterTab(tabId, promptText) {
@@ -603,26 +1223,23 @@ class AgentSwarmManager {
         return false;
       }
 
-      const normalizedPrompt = ensureMasterAgentPrefix(promptText);
+      const cfg = getProvider(this._getTabProvider(tabId));
+      await this._ensureProviderReady(tabId, cfg);
+      if (cfg.id === 'qwen') {
+        await this._ensureQwenSession(tabId);
+      }
+      const normalizedPrompt = ensureMasterAgentPrefix(promptText, cfg);
       const ok = await this.tabManager.evaluate(
         `
-        const ed = document.querySelector('rich-textarea .ql-editor[contenteditable="true"], .ql-editor[role="textbox"][contenteditable="true"], div[role="textbox"][contenteditable="true"]');
+        ${composerJs(cfg)}
+        const ed = __revComposer();
         if (!ed) return false;
-        const existingText = (ed.textContent || '').trim();
+        const existingText = __revComposerText(ed);
         const isOnlyAutoPrefix =
           existingText.length > 0 &&
-          new RegExp(${JSON.stringify(AUTO_PREFIX_RE_SOURCE)}, 'i').test(existingText);
+          ${cfg.requiresMcpMention ? `new RegExp(${JSON.stringify(AUTO_PREFIX_RE_SOURCE)}, 'i').test(existingText)` : 'false'};
         if (existingText.length > 0 && !isOnlyAutoPrefix) return false;
-        ed.focus();
-        const lines = ${JSON.stringify(normalizedPrompt)}.split(/\\r?\\n/);
-        ed.replaceChildren(...lines.map((l) => {
-          const p = document.createElement('p');
-          if (l) p.textContent = l;
-          else p.appendChild(document.createElement('br'));
-          return p;
-        }));
-        ed.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
-        return true;
+        return __revSetComposer(ed, ${JSON.stringify(normalizedPrompt)});
       `,
         tabId
       );
@@ -630,35 +1247,37 @@ class AgentSwarmManager {
         safeLog('warn', '[REV Swarm Wake] failed to populate master composer', { tabId });
         return false;
       }
-      await delay(300);
-      const clicked = await this.tabManager.evaluate(
-        `
-        const findSafeSendBtn = () => {
-          const candidates = document.querySelectorAll('button.send-button, button[data-test-id="send-button"], .input-area-container button[aria-label*="Send" i], .input-area-container button[aria-label*="Gửi" i], input-container button[aria-label*="Send" i], input-container button[aria-label*="Gửi" i]');
-          for (const b of candidates) {
-            const lbl = (b.getAttribute('aria-label') || '').toLowerCase();
-            if (lbl.includes('feedback') || lbl.includes('phản hồi')) continue;
-            if (!b.disabled && b.getAttribute('aria-disabled') !== 'true' && b.offsetParent !== null) return b;
+      await delay(350);
+      const waitUntil = Date.now() + 3000;
+      let sent = 'failed';
+      while (Date.now() < waitUntil && sent === 'failed') {
+        sent = await this._sendPromptNow(tabId, cfg, normalizedPrompt);
+        if (sent === 'failed') await delay(200);
+      }
+      if (sent === 'capacity') {
+        const retryPrep = await this._ensureProviderReady(tabId, cfg);
+        if (retryPrep?.switched) {
+          const refilled = await this.tabManager.evaluate(
+            `
+            ${composerJs(cfg)}
+            const ed = __revComposer();
+            if (!ed) return false;
+            return __revSetComposer(ed, ${JSON.stringify(normalizedPrompt)});
+            `,
+            tabId
+          );
+          if (refilled) {
+            await delay(300);
+            sent = await this._sendPromptNow(tabId, cfg, normalizedPrompt);
           }
-          return null;
-        };
-        const btn = findSafeSendBtn();
-        if (btn) { btn.click(); return true; }
-        const ed = document.querySelector('rich-textarea .ql-editor[contenteditable="true"], .ql-editor[role="textbox"][contenteditable="true"], div[role="textbox"][contenteditable="true"]');
-        if (ed) {
-          ed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
-          return true;
         }
-        return false;
-      `,
-        tabId
-      );
-      if (!clicked) {
-        safeLog('warn', '[REV Swarm Wake] failed to click Send or press Enter on master tab', { tabId });
+      }
+      if (sent === 'failed' || sent === 'capacity') {
+        safeLog('warn', '[REV Swarm Wake] failed to click Send or press Enter on master tab', { tabId, reason: sent });
         return false;
       }
       this._lastWakeAt = Date.now();
-      safeLog('log', '[REV Swarm Wake] sent wake prompt to master tab', { tabId });
+      safeLog('log', '[REV Swarm Wake] sent wake prompt to master tab', { tabId, via: sent });
       return true;
     } catch (err) {
       safeLog('error', '[REV Swarm Wake] error', { tabId, error: err?.message || String(err) });
@@ -669,7 +1288,26 @@ class AgentSwarmManager {
   async _markTabAsSubAgent(tabId, agentRole = 'subagent') {
     if (!tabId) return;
     try {
+      const cfg = getProvider(this._getTabProvider(tabId));
       const normalizedRole = String(agentRole || 'subagent').trim() || 'subagent';
+      const prefixCleanupJs = cfg.requiresMcpMention
+        ? `
+          const cur = __revComposerText(composer);
+          const isAuto = !cur || new RegExp(${JSON.stringify(AUTO_PREFIX_RE_SOURCE)}, 'i').test(cur);
+          let next = null;
+          if (isAuto) {
+            next = '';
+          } else {
+            const stripped = cur
+              .replace(/^(?:\\s*(?:role:\\s*(?:master\\s*agent|agent\\s*tổng)\\s*|\\[(?:master\\s*agent|agent\\s*tổng)\\]\\s*))+/i, '')
+              .trim();
+            if (stripped !== cur) next = stripped;
+          }
+          if (next !== null && next !== cur) {
+            __revSetComposer(composer, next);
+          }
+        `
+        : '';
       await this.tabManager.evaluate(
         `
         window.__REV_SUB_AGENT_TAB__ = true;
@@ -680,25 +1318,11 @@ class AgentSwarmManager {
         document.documentElement?.removeAttribute('data-rev-master-tab');
         window.dispatchEvent(new CustomEvent('rev:role-updated', { detail: { role: 'subagent', agentRole: ${JSON.stringify(normalizedRole)} } }));
         document.querySelectorAll('[data-rev-master-badge="1"]').forEach((el) => el.remove());
-        const composer =
-          document.querySelector('rich-textarea .ql-editor[contenteditable="true"]') ||
-          document.querySelector('.ql-editor[contenteditable="true"]') ||
-          document.querySelector('div[role="textbox"][contenteditable="true"]') ||
-          document.querySelector('[contenteditable="true"]');
+        ${composerJs(cfg)}
+        const composer = __revComposer();
         if (composer) {
-          const cur = composer.innerText || composer.textContent || '';
-          const cleaned = cur.replace(/^\\s*(\\[(?:master\\s*agent|agent\\s*tổng)\\]\\s*|role:\\s*(?:master\\s*agent|agent\\s*tổng)\\s*)/i, '');
-          if (cleaned !== cur) {
-            composer.focus();
-            document.execCommand('selectAll', false, null);
-            document.execCommand('delete', false, null);
-            const ok = document.execCommand('insertText', false, cleaned);
-            if (!ok) {
-              composer.textContent = cleaned;
-              composer.dispatchEvent(new InputEvent('input', { bubbles: true, data: cleaned, inputType: 'insertText' }));
-            }
-          }
-          const host = composer.closest('rich-textarea, .input-area, [class*="input-box"], [class*="chat-input"], [class*="composer"]') || composer.parentElement;
+          ${prefixCleanupJs}
+          const host = composer.closest(${JSON.stringify(cfg.composerHostSelector)}) || composer.parentElement;
           if (host && host.parentElement) {
             let subBadge = host.parentElement.querySelector('[data-rev-subagent-badge="1"]');
             if (!subBadge) {
@@ -725,6 +1349,7 @@ class AgentSwarmManager {
   async _markTabAsMaster(tabId, { hasSubAgent = null } = {}) {
     if (!tabId) return;
     try {
+      const cfg = getProvider(this._getTabProvider(tabId));
       const resolvedHasSub =
         typeof hasSubAgent === 'boolean'
           ? hasSubAgent
@@ -732,6 +1357,17 @@ class AgentSwarmManager {
       const modeInstruction = resolvedHasSub
         ? 'Yêu cầu sử dụng subagent để làm việc: khi có subagent thì bắt buộc giao việc cho subagent qua agent_assign, tuyệt đối không tự làm việc trực tiếp.'
         : 'Chế độ tự làm (chưa có subagent).';
+      const masterPrefixJs = cfg.requiresMcpMention
+        ? `
+          const rawNow = __revComposerText(composer);
+          const isAutoManaged =
+            !rawNow || new RegExp(${JSON.stringify(AUTO_PREFIX_RE_SOURCE)}, 'i').test(rawNow);
+          const targetPrefix = '[Master Agent] ' + ${JSON.stringify(modeInstruction)} + ' @Rev Agent Ide';
+          if (isAutoManaged && rawNow !== targetPrefix) {
+            __revSetComposer(composer, targetPrefix);
+          }
+        `
+        : '';
       await this.tabManager.evaluate(
         `
         window.__REV_SUB_AGENT_TAB__ = false;
@@ -746,13 +1382,10 @@ class AgentSwarmManager {
           document.documentElement?.removeAttribute('data-rev-has-subagent');
         }
         window.dispatchEvent(new CustomEvent('rev:role-updated', { detail: { role: 'master', hasSubAgent: ${resolvedHasSub ? 'true' : 'false'} } }));
-        const composer =
-          document.querySelector('rich-textarea .ql-editor[contenteditable="true"]') ||
-          document.querySelector('.ql-editor[contenteditable="true"]') ||
-          document.querySelector('div[role="textbox"][contenteditable="true"]') ||
-          document.querySelector('[contenteditable="true"]');
+        ${composerJs(cfg)}
+        const composer = __revComposer();
         if (composer) {
-          const host = composer.closest('rich-textarea, .input-area, [class*="input-box"], [class*="chat-input"], [class*="composer"]') || composer.parentElement;
+          const host = composer.closest(${JSON.stringify(cfg.composerHostSelector)}) || composer.parentElement;
           if (host && host.parentElement && !host.parentElement.querySelector('[data-rev-master-badge="1"]')) {
             const badge = document.createElement('div');
             badge.setAttribute('data-rev-master-badge', '1');
@@ -760,25 +1393,7 @@ class AgentSwarmManager {
             badge.style.cssText = 'display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;padding:2px 8px;margin:0 0 6px 4px;border-radius:999px;background:rgba(26,115,232,0.16);color:#1a73e8;border:1px solid rgba(26,115,232,0.35);pointer-events:none;z-index:20;';
             host.parentElement.insertBefore(badge, host);
           }
-          const rawNow = composer.innerText || composer.textContent || '';
-          const withoutTags = rawNow
-            .replace(/(\\[giao\\s*việc\\s*cho\\s*subagent\\s*\\]?|\\[tự\\s*làm\\s*\\]?|yêu\\s*cầu\\s*sử\\s*dụng\\s*subagent\\s*để\\s*làm\\s*việc[^\\n@]*|chế\\s*độ\\s*tự\\s*làm[^\\n@]*)/gi, '')
-            .replace(/^\s*(\\[(?:master\\s*agent|agent\\s*tổng)\\]\s*|role:\\s*(?:master\\s*agent|agent\\s*tổng)\\s*)/i, '')
-            .replace(/(?:@\s*)?rev\s+agent\s+ide\b\s*/gi, '')
-            .replace(/\s{2,}/g, ' ')
-            .trim();
-          const targetPrefix = '[Master Agent] ' + ${JSON.stringify(modeInstruction)} + ' @Rev Agent Ide ';
-          const desiredText = withoutTags ? (targetPrefix + withoutTags) : targetPrefix;
-          if (rawNow !== desiredText && (!rawNow.trim() || /^(\\[(?:master\\s*agent|agent\\s*tổng)\\]|role:|\\[giao\\s*việc|\\[tự\\s*làm|yêu\\s*cầu\\s*sử\\s*dụng\\s*subagent|chế\\s*độ\\s*tự\\s*làm)/i.test(rawNow.trim()))) {
-            composer.focus();
-            document.execCommand('selectAll', false, null);
-            document.execCommand('delete', false, null);
-            const ok = document.execCommand('insertText', false, desiredText);
-            if (!ok) {
-              composer.textContent = desiredText;
-              composer.dispatchEvent(new InputEvent('input', { bubbles: true, data: desiredText, inputType: 'insertText' }));
-            }
-          }
+          ${masterPrefixJs}
         }
         return true;
       `,
@@ -794,9 +1409,9 @@ class AgentSwarmManager {
     const target =
       (tabId ? tabs.find((t) => t.id === tabId) : null) ||
       (tabUrl ? tabs.find((t) => String(t.url || '') === String(tabUrl) && t.active) || tabs.find((t) => String(t.url || '') === String(tabUrl)) : null) ||
-      tabs.find((t) => String(t.url || '').startsWith('https://gemini.google.com') && t.active) ||
+      tabs.find((t) => this._detectProviderFromUrl(t.url) && t.active) ||
       tabs.find((t) => t.active) ||
-      tabs.find((t) => String(t.url || '').startsWith('https://gemini.google.com')) ||
+      tabs.find((t) => this._detectProviderFromUrl(t.url)) ||
       tabs[0];
     if (!target) {
       throw new Error('Không tìm thấy tab hợp lệ để đặt làm tab Master.');
@@ -829,9 +1444,9 @@ class AgentSwarmManager {
     const targetTabId =
       adoptTabId ||
       matchedByUrl ||
-      tabs.find((t) => String(t.url || '').startsWith('https://gemini.google.com') && t.active)?.id ||
+      tabs.find((t) => this._detectProviderFromUrl(t.url) && t.active)?.id ||
       tabs.find((t) => t.active)?.id ||
-      tabs.find((t) => String(t.url || '').startsWith('https://gemini.google.com'))?.id ||
+      tabs.find((t) => this._detectProviderFromUrl(t.url))?.id ||
       tabs[0]?.id ||
       null;
     if (!targetTabId) {
@@ -882,7 +1497,7 @@ class AgentSwarmManager {
         this.agents.delete(k);
       }
     }
-    const tabs = allTabs.filter((t) => String(t.url || '').startsWith('https://gemini.google.com/'));
+    const tabs = allTabs.filter((t) => Boolean(this._detectProviderFromUrl(t.url)));
     const subTabRoleMap = new Map();
     for (const a of this.agents.values()) {
       if (a.tabId && liveTabIds.has(a.tabId) && a.status !== 'closed') {
@@ -931,10 +1546,12 @@ class AgentSwarmManager {
       }
     }
     const candidates = tabs.filter(
-      (t) => String(t.url || '').startsWith('https://gemini.google.com/') && !subTabIds.has(t.id)
+      (t) => Boolean(this._detectProviderFromUrl(t.url)) && !subTabIds.has(t.id)
     );
+    const geminiCandidates = candidates.filter((t) => String(t.url || '').startsWith('https://gemini.google.com/'));
+    const activeGemini = geminiCandidates.find((t) => t.active);
     const active = candidates.find((t) => t.active);
-    return (active || candidates[0])?.id || null;
+    return (activeGemini || geminiCandidates[0] || active || candidates[0])?.id || null;
   }
 
   isMasterTab(tabId) {
@@ -946,10 +1563,12 @@ class AgentSwarmManager {
       return tab.id === this.loopConfig.masterTabId;
     }
     const subTabIds = new Set([...this.agents.values()].map((a) => a.tabId));
-    return String(tab.url || '').startsWith('https://gemini.google.com/') && !subTabIds.has(tab.id);
+    return Boolean(this._detectProviderFromUrl(tab.url)) && !subTabIds.has(tab.id);
   }
 
   async _clickAlwaysAllowInTab(tabId) {
+    const cfg = getProvider(this._getTabProvider(tabId));
+    if (!cfg.hasPermissionBanner) return { clicked: false };
     return await this.tabManager.evaluate(
       `
       const alwaysRe = /^(always allow|luôn cho phép)$/i;
@@ -999,7 +1618,9 @@ class AgentSwarmManager {
 
   async _autoApproveAllGeminiTabs() {
     if (!this.loopConfig.autoApprove) return;
-    const tabs = this.tabManager.listTabs().filter((t) => String(t.url || '').startsWith('https://gemini.google.com/'));
+    const tabs = this.tabManager
+      .listTabs()
+      .filter((t) => String(t.url || '').startsWith('https://gemini.google.com/'));
     for (const tab of tabs) {
       try {
         await this._clickAlwaysAllowInTab(tab.id);
@@ -1032,23 +1653,43 @@ class AgentSwarmManager {
 
       if (!this.loopConfig.enabled) return;
 
-      // 2. Retry any pending REV Browser master wake prompt if master tab is now idle & not typing (with TTL/max retries)
+      // 2. Retry any pending REV Browser master wake prompt if master tab is now idle & not typing.
+      //    Entries are never dropped silently: when retries are exhausted the report stays in
+      //    pendingMasterEvents (visible via queuedMasterEvents / extension) and a warning is logged.
       const nowMs = Date.now();
-      this.pendingRevWakePrompts = this.pendingRevWakePrompts.filter((item) => {
-        if (typeof item === 'string') return true;
-        return nowMs - (item.createdAt || 0) < 60000 && (item.attempts || 0) < 8;
-      });
       const masterTabId = this._resolveMasterTabId();
       if (masterTabId && this.pendingRevWakePrompts.length > 0 && nowMs - this._lastWakeAt > 3500) {
+        const entry = this.pendingRevWakePrompts[0];
+        const nextPrompt = typeof entry === 'string' ? entry : entry.prompt;
         const busyMaster = await this._isTabBusyOrTyping(masterTabId);
         if (!busyMaster) {
-          const entry = this.pendingRevWakePrompts[0];
-          const nextPrompt = typeof entry === 'string' ? entry : entry.prompt;
           if (typeof entry === 'object' && entry) entry.attempts = (entry.attempts || 0) + 1;
           const sent = await this._sendWakeToMasterTab(masterTabId, nextPrompt);
           if (sent) {
             this.pendingRevWakePrompts.shift();
+            // Delivered through the REV master tab -> remove the duplicate event the extension would replay
+            this._dropMasterEventForPrompt(nextPrompt, entry?.eventId || null);
             safeLog('log', `[REV Swarm] Auto-woke Master tab (${masterTabId})!`);
+          } else if (typeof entry === 'object' && entry) {
+            entry.lastAttemptAt = Date.now();
+            const ageMs = Date.now() - (entry.createdAt || Date.now());
+            const MAX_WAKE_ATTEMPTS = 20;
+            const MAX_WAKE_AGE_MS = 10 * 60 * 1000;
+            if (entry.attempts >= MAX_WAKE_ATTEMPTS || ageMs > MAX_WAKE_AGE_MS) {
+              this.pendingRevWakePrompts.shift();
+              if (!this.pendingMasterEvents.some((e) => e && e.prompt === nextPrompt)) {
+                this._pushMasterEvent({
+                  masterTabId,
+                  agents: entry.agents || [],
+                  prompt: nextPrompt,
+                  eventId: entry.eventId || null,
+                });
+              }
+              safeLog(
+                'warn',
+                `[REV Swarm] Master wake deferred after ${entry.attempts} attempts (${Math.round(ageMs / 1000)}s); report kept queued in pendingMasterEvents (agents: ${(entry.agents || []).join(', ') || 'unknown'}).`
+              );
+            }
           }
         }
       }
@@ -1057,8 +1698,12 @@ class AgentSwarmManager {
 
       const completedNow = [];
       for (const agent of this.agents.values()) {
-        if (agent.status !== 'working' && agent.status !== 'waiting_permission') continue;
-        const info = await this._inspectAgent(agent);
+        const isActive = agent.status === 'working' || agent.status === 'waiting_permission';
+        const preKey = `${agent.turns}:${agent._completionSeq || 0}`;
+        // Also report agents that already transitioned to error (e.g. via status()) before this tick
+        const isUnreportedError = agent.status === 'error' && agent.turns > 0 && agent._notifiedKey !== preKey;
+        if (!isActive && !isUnreportedError) continue;
+        const info = isActive ? await this._inspectAgent(agent) : this._serialize(agent, null);
         if (info.status === 'waiting_permission' && this.loopConfig.autoApprove) {
           await this.approve({ name: agent.name, always: true }).catch(() => { });
           continue;
@@ -1114,34 +1759,39 @@ class AgentSwarmManager {
             ? await this._sendWakeToMasterTab(masterTabId, wakePrompt)
             : false;
           if (sent) {
+            // Delivered via chat; drop any matching queued event so the extension does not replay it
+            this._dropMasterEventForPrompt(wakePrompt);
             safeLog('log', `[REV Swarm] Auto-woke Master tab (${masterTabId}) immediately!`);
             return;
           }
-          this.pendingRevWakePrompts.push({ prompt: wakePrompt, createdAt: Date.now(), attempts: 0 });
-          if (this.pendingRevWakePrompts.length > 10) this.pendingRevWakePrompts.shift();
-          this.pendingMasterEvents.push({
-            id: `evt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            at: new Date().toISOString(),
+          const reportAgents = completedNow.map((a) => a.name);
+          const eventId = this._pushMasterEvent({
             masterTabId,
-            agents: completedNow.map((a) => a.name),
+            agents: reportAgents,
             prompt: wakePrompt,
           });
-          if (this.pendingMasterEvents.length > 25) {
-            this.pendingMasterEvents.shift();
+          this.pendingRevWakePrompts.push({
+            eventId,
+            prompt: wakePrompt,
+            agents: reportAgents,
+            createdAt: Date.now(),
+            attempts: 0,
+          });
+          while (this.pendingRevWakePrompts.length > 25) {
+            const dropped = this.pendingRevWakePrompts.shift();
+            safeLog(
+              'warn',
+              `[REV Swarm] pendingRevWakePrompts overflow (>25); oldest report kept in pendingMasterEvents only (agents: ${(dropped?.agents || []).join(', ') || 'unknown'}).`
+            );
           }
           return;
         }
 
-        this.pendingMasterEvents.push({
-          id: `evt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          at: new Date().toISOString(),
+        this._pushMasterEvent({
           masterTabId: null,
           agents: completedNow.map((a) => a.name),
           prompt: wakePrompt,
         });
-        if (this.pendingMasterEvents.length > 25) {
-          this.pendingMasterEvents.shift();
-        }
       }
     } finally {
       this._ticking = false;
@@ -1168,35 +1818,83 @@ class AgentSwarmManager {
     return tab;
   }
 
-  async _waitForComposer(tabId, timeoutMs = 20000) {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      try {
-        // If Gemini Developer Mode shows the MCP app picker dialog, auto-select "Rev Agent Ide"
-        const pickedApp = await this.tabManager.evaluate(
+  async _autoPickDevModeApp(tabId) {
+    try {
+      const target = await this.tabManager.evaluate(
+        `
+        const dlg = document.querySelector('dev-mode-app-picker-dialog');
+        if (!dlg) return null;
+        const candidates = [...dlg.querySelectorAll('button.app-row, button[role="option"], [role="option"], mat-list-item, [role="button"], button, .app-item, div[tabindex]')];
+        const isActionBtn = (el) => /^(cancel|create\\s+new|close)$/i.test((el.innerText || el.getAttribute('aria-label') || '').trim());
+        const getLabel = (el) => (el.querySelector('.app-title')?.textContent || el.getAttribute('aria-label') || el.innerText || '').trim();
+        const match =
+          candidates.find((el) => !isActionBtn(el) && /rev\\s*(unified|agent\\s*ide)/i.test(getLabel(el))) ||
+          candidates.find((el) => !isActionBtn(el) && /\\brev\\b/i.test(getLabel(el)));
+        if (!match) return null;
+        match.scrollIntoView({ block: 'center', inline: 'center' });
+        const r = match.getBoundingClientRect();
+        return {
+          title: getLabel(match),
+          hasBox: Boolean(r && r.width > 0 && r.height > 0),
+          x: r ? r.left + r.width * (0.35 + Math.random() * 0.3) : 0,
+          y: r ? r.top + r.height * (0.35 + Math.random() * 0.3) : 0,
+        };
+        `,
+        tabId
+      );
+      if (!target) return null;
+      if (target.hasBox) {
+        const tab = this.tabManager.getTab(tabId);
+        const x = Math.round(target.x);
+        const y = Math.round(target.y);
+        tab.webContents.sendInputEvent({ type: 'mouseMove', x: Math.max(1, x - 5), y: Math.max(1, y - 4) });
+        await delay(30 + Math.floor(Math.random() * 35));
+        tab.webContents.sendInputEvent({ type: 'mouseMove', x, y });
+        await delay(25 + Math.floor(Math.random() * 30));
+        tab.webContents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
+        await delay(35 + Math.floor(Math.random() * 45));
+        tab.webContents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+      } else {
+        await this.tabManager.evaluate(
           `
           const dlg = document.querySelector('dev-mode-app-picker-dialog');
-          if (!dlg) return null;
-          const rows = [...dlg.querySelectorAll('button.app-row, button[role="option"], [role="option"]')];
-          const match = rows.find((el) => {
-            const title = (el.querySelector('.app-title')?.textContent || '').trim();
-            const label = (el.getAttribute('aria-label') || '').trim();
-            return /rev\\s*agent\\s*ide/i.test(title) || /rev\\s*agent\\s*ide/i.test(label);
-          }) || rows.find((el) => /\\brev\\b/i.test((el.querySelector('.app-title')?.textContent || el.getAttribute('aria-label') || '').trim()));
-          if (match) {
-            match.click();
-            return (match.querySelector('.app-title')?.textContent || match.getAttribute('aria-label') || 'Rev Agent Ide').trim();
-          }
-          return null;
+          if (!dlg) return false;
+          const candidates = [...dlg.querySelectorAll('button.app-row, button[role="option"], [role="option"], mat-list-item, [role="button"], button, .app-item, div[tabindex]')];
+          const isActionBtn = (el) => /^(cancel|create\\s+new|close)$/i.test((el.innerText || el.getAttribute('aria-label') || '').trim());
+          const getLabel = (el) => (el.querySelector('.app-title')?.textContent || el.getAttribute('aria-label') || el.innerText || '').trim();
+          const match = candidates.find((el) => !isActionBtn(el) && /rev\\s*(unified|agent\\s*ide)/i.test(getLabel(el))) || candidates.find((el) => !isActionBtn(el) && /\\brev\\b/i.test(getLabel(el)));
+          if (match) { match.click(); return true; }
+          return false;
           `,
           tabId
         );
-        if (pickedApp) {
-          await delay(600);
+      }
+      safeLog('log', `[REV Swarm] Auto-selected Gemini DevMode app "${target.title}" on ${tabId}`);
+      return target.title;
+    } catch {
+      return null;
+    }
+  }
+
+  async _waitForComposer(tabId, timeoutMs = 20000) {
+    const cfg = getProvider(this._getTabProvider(tabId));
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        if (cfg.requiresMcpMention) {
+          const pickedApp = await this._autoPickDevModeApp(tabId);
+          if (pickedApp) {
+            await delay(600);
+          }
         }
 
         const ok = await this.tabManager.evaluate(
-          `return !document.querySelector('dev-mode-app-picker-dialog') && Boolean(document.querySelector('rich-textarea .ql-editor[contenteditable="true"], .ql-editor[role="textbox"][contenteditable="true"], div[role="textbox"][contenteditable="true"]'));`,
+          `
+          ${cfg.hasAgeModal ? ageModalJs(cfg) : ''}
+          ${cfg.hasAgeModal ? 'if (__revDismissAgeModal()) return false;' : ''}
+          const pickerOpen = ${cfg.requiresMcpMention ? "Boolean(document.querySelector('dev-mode-app-picker-dialog'))" : 'false'};
+          return !pickerOpen && Boolean(document.querySelector(${JSON.stringify(cfg.composerSelector)}));
+          `,
           tabId
         );
         if (ok) return true;
@@ -1210,6 +1908,7 @@ class AgentSwarmManager {
 
   async _selectModel(tabId, modelName) {
     if (!modelName) return null;
+    if (this._getTabProvider(tabId) !== 'gemini') return null;
     try {
       const cur = await this.tabManager.evaluate(
         `const b = document.querySelector('button[aria-label*="mode picker" i]'); return b ? b.innerText.trim() : null;`,
@@ -1238,11 +1937,20 @@ class AgentSwarmManager {
     }
   }
 
-  async spawn({ name, role = 'general', systemPrompt = '', activate = false, reuseRole = true, adoptTabId = null, maxAgents } = {}) {
-    if (maxAgents !== undefined && maxAgents !== null && !Number.isNaN(Number(maxAgents))) {
-      this.loopConfig.maxAgents = Math.max(1, Math.min(20, Math.floor(Number(maxAgents))));
+  _findAgentByTab(tabId, exceptName = null) {
+    if (!tabId) return null;
+    for (const [agentName, agent] of this.agents.entries()) {
+      if (!agent || agent.status === 'closed' || agentName === exceptName) continue;
+      if (agent.tabId === tabId) return agent;
     }
+    return null;
+  }
+
+  async spawn({ name, role = 'general', systemPrompt = '', activate = false, reuseRole = false, adoptTabId = null, maxAgents, provider = null } = {}) {
     const id = this._normalizeName(name);
+    if (provider !== undefined && provider !== null && String(provider).trim() !== '') {
+      getProvider(provider); // validate early, throws on unsupported provider
+    }
     const liveTabs = this.tabManager.listTabs();
     const liveTabIds = new Set(liveTabs.map((t) => t.id));
 
@@ -1253,61 +1961,89 @@ class AgentSwarmManager {
       }
     }
 
-    // 1. Reuse exact name if tab is still open
+    // Validate an adopted tab before touching any config or existing agent state
+    if (adoptTabId) {
+      if (!liveTabIds.has(adoptTabId)) {
+        throw new Error(`Tab "${adoptTabId}" does not exist.`);
+      }
+      const owner = this._findAgentByTab(adoptTabId, id);
+      if (owner) {
+        throw new Error(`Tab "${adoptTabId}" is already owned by agent "${owner.name}". Close that agent first or choose another tab.`);
+      }
+      if (this.loopConfig.masterTabId === adoptTabId) {
+        this.loopConfig.masterTabId = null;
+      }
+    }
+
+    if (maxAgents !== undefined && maxAgents !== null && !Number.isNaN(Number(maxAgents))) {
+      this.loopConfig.maxAgents = Math.max(1, Math.min(20, Math.floor(Number(maxAgents))));
+    }
+
+    const normRequestedRole = String(role || '').trim().toLowerCase();
+    if (normRequestedRole === 'master' || normRequestedRole === 'master-agent' || normRequestedRole === 'master_agent') {
+      const masterResult = await this.setMasterTab(adoptTabId || this.loopConfig.masterTabId || null);
+      return { reused: false, isMaster: true, ...masterResult };
+    }
+
+    let providerId = normalizeProviderName(provider);
+    if (!providerId && adoptTabId) {
+      providerId = this._detectProviderFromUrl(liveTabs.find((t) => t.id === adoptTabId)?.url);
+    }
+    if (!providerId && this.agents.has(id)) {
+      providerId = normalizeProviderName(this.agents.get(id).provider);
+    }
+
+    // 1. Reuse exact name if its tab is still open (idempotent spawn)
     if (this.agents.has(id)) {
       const existing = this.agents.get(id);
-      if (adoptTabId && liveTabIds.has(adoptTabId)) {
+      if (adoptTabId) {
         existing.tabId = adoptTabId;
       }
+      if (providerId) existing.provider = providerId;
       if (role && role !== 'general') existing.role = String(role);
       await this._markTabAsSubAgent(existing.tabId, existing.role || 'subagent');
+      await this._syncTabRoleFlags();
       return { reused: true, reason: 'same_name', agent: await this._inspectAgent(existing) };
     }
 
-    // 2. Reuse an existing idle/done/working agent with the same specialist role (prevents duplicate tabs)
+    // 2. Optional explicit opt-in only: reuse an existing agent with the same specialist role
     const normRole = String(role || 'general').toLowerCase();
-    if (reuseRole && normRole !== 'general') {
+    if (reuseRole === true && normRole !== 'general') {
       for (const existing of this.agents.values()) {
-        if (existing.role.toLowerCase() === normRole) {
+        const existingProvider = normalizeProviderName(existing.provider || this._getTabProvider(existing.tabId));
+        if (providerId && existingProvider && existingProvider !== providerId) continue;
+        if (String(existing.role || '').toLowerCase() === normRole) {
           await this._markTabAsSubAgent(existing.tabId, existing.role || 'subagent');
-          return { reused: true, reason: 'same_role', agent: await this._inspectAgent(existing) };
+          await this._syncTabRoleFlags();
+          return { reused: true, reason: 'same_role', requestedName: id, agent: await this._inspectAgent(existing) };
         }
       }
     }
 
-    // 3. Enforce maxAgents cap (default 1) by reusing an existing live agent instead of opening extra tabs
+    // 3. Enforce maxAgents cap explicitly (never silently return/mutate a different agent)
     const maxCap = Math.max(1, Number(this.loopConfig.maxAgents) || 1);
     if (this.agents.size >= maxCap) {
-      const firstExisting = [...this.agents.values()][0];
-      if (firstExisting) {
-        if (adoptTabId && liveTabIds.has(adoptTabId)) {
-          firstExisting.tabId = adoptTabId;
-        }
-        if (role && role !== 'general') firstExisting.role = String(role);
-        if (systemPrompt) {
-          const preset = ROLE_PRESETS[String(role || '').toLowerCase()] || '';
-          firstExisting.systemPrompt = [preset, systemPrompt].filter(Boolean).join('\n\n');
-        }
-        if (activate) {
-          try {
-            this.tabManager.switchTab(firstExisting.tabId);
-          } catch {
-            /* ignore */
-          }
-        }
-        await this._markTabAsSubAgent(firstExisting.tabId, firstExisting.role || 'subagent');
-        return {
-          reused: true,
-          reason: 'max_agents_cap',
-          maxAgents: maxCap,
-          agent: await this._inspectAgent(firstExisting),
-        };
-      }
+      const existingNames = [...this.agents.keys()].join(', ');
+      throw new Error(
+        `Max sub-agents cap reached (${this.agents.size}/${maxCap}: ${existingNames}). ` +
+          `Raise the cap with agent_spawn({ name: "${id}", max_agents: ${this.agents.size + 1} }) or agent_loop_control({ max_agents: N }), or reuse an existing agent by its exact name.`
+      );
     }
 
-    const preset = ROLE_PRESETS[String(role || '').toLowerCase()] || '';
+    const providerCfg = getProvider(providerId || 'gemini');
+    providerId = providerCfg.id;
+    const { preset, roleSource, roleKey } = resolveRolePrompt(role, providerCfg);
+    if (roleSource === 'library') {
+      safeLog('log', `[REV Swarm] agent "${id}" uses specialist role library: ${roleKey}`);
+    }
+    const reservedTabIds = new Set(
+      [...this.agents.values()]
+        .filter((a) => a && a.status !== 'closed' && a.tabId)
+        .map((a) => a.tabId)
+    );
+    if (this.loopConfig.masterTabId) reservedTabIds.add(this.loopConfig.masterTabId);
     let tab = null;
-    if (adoptTabId && liveTabIds.has(adoptTabId)) {
+    if (adoptTabId) {
       tab = liveTabs.find((t) => t.id === adoptTabId);
       if (activate) {
         try {
@@ -1317,18 +2053,23 @@ class AgentSwarmManager {
         }
       }
     } else if (maxCap === 1) {
-      // In single-agent mode, reuse an already open Gemini tab if one exists instead of opening a new tab
-      const existingGeminiTab = liveTabs.find((t) => String(t.url || '').startsWith('https://gemini.google.com/'));
-      if (existingGeminiTab) {
-        tab = existingGeminiTab;
+      // In single-agent mode, reuse an already open provider tab if one exists instead of opening a new tab
+      const existingProviderTab = liveTabs.find(
+        (t) => providerCfg.urlMatch.test(String(t.url || '')) && !reservedTabIds.has(t.id)
+      );
+      if (existingProviderTab) {
+        tab = existingProviderTab;
       }
     }
     if (!tab) {
-      tab = this.tabManager.createTab(GEMINI_APP_URL, { activate: Boolean(activate) });
+      tab = this.tabManager.createTab(providerCfg.url, { activate: Boolean(activate) });
     }
     const agent = {
       name: id,
       role: String(role || 'general'),
+      roleKey,
+      roleSource,
+      provider: providerId,
       systemPrompt: [preset, systemPrompt].filter(Boolean).join('\n\n'),
       model: null,
       tabId: tab.id,
@@ -1341,14 +2082,25 @@ class AgentSwarmManager {
       lastResponse: '',
       lastError: null,
       turns: 0,
+      _inspectErrorSince: 0,
       createdAt: new Date().toISOString(),
     };
     this.agents.set(id, agent);
 
     const ready = await this._waitForComposer(tab.id, 18000);
+    if (ready) {
+      const prep = await this._ensureProviderReady(tab.id, providerCfg);
+      if (prep?.switched) {
+        safeLog('log', `[REV Swarm] ${providerCfg.label} tab ${tab.id} switched unavailable model to "${prep.model}"`);
+      }
+      if (providerCfg.id === 'qwen') {
+        await this._ensureQwenSession(tab.id);
+      }
+    }
     await this._markTabAsSubAgent(tab.id, agent.role || 'subagent');
     agent.status = ready ? 'idle' : 'error';
-    if (!ready) agent.lastError = 'Gemini composer did not load within 18s';
+    if (!ready) agent.lastError = `${providerCfg.label} composer did not load within 18s`;
+    await this._syncTabRoleFlags();
 
     return { reused: false, agent: await this._inspectAgent(agent) };
   }
@@ -1367,73 +2119,60 @@ class AgentSwarmManager {
     await this._markTabAsSubAgent(agent.tabId, agent.role || 'subagent');
 
     const fullPrompt = peerMode ? buildPeerPrompt(agent, task, scope) : buildSubAgentPrompt(agent, task);
+    const providerCfg = getProvider(agent.provider || this._getTabProvider(agent.tabId));
+    agent.provider = providerCfg.id;
+
+    const prep = await this._ensureProviderReady(agent.tabId, providerCfg);
+    if (prep?.switched) {
+      safeLog('log', `[REV Swarm] ${providerCfg.label} agent "${id}" switched unavailable model to "${prep.model}"`);
+    }
+    if (providerCfg.id === 'qwen') {
+      await this._ensureQwenSession(agent.tabId);
+    }
 
     const snap = await this.tabManager.evaluate(
       `
-      const responses = [...document.querySelectorAll('model-response')];
-      const extract = (el) => {
-        if (!el) return '';
-        const md = el.querySelector('.markdown') || el.querySelector('message-content') || el;
-        const clone = md.cloneNode(true);
-        clone.querySelectorAll('button, svg, mat-icon, .code-block-decoration, .follow-up-chips, [data-test-id*="suggested"]').forEach(x => x.remove());
-        return (clone.innerText || clone.textContent || '').trim();
-      };
-      const ed = document.querySelector('rich-textarea .ql-editor[contenteditable="true"], .ql-editor[role="textbox"][contenteditable="true"], div[role="textbox"][contenteditable="true"]');
-      if (!ed) return { err: 'Gemini composer not found' };
-      const existingDraft = (ed.innerText || ed.textContent || '').trim();
-      const isOnlyAutoPrefix =
-        existingDraft.length > 0 &&
-        new RegExp(${JSON.stringify(AUTO_PREFIX_RE_SOURCE)}, 'i').test(existingDraft);
-      if (existingDraft.length > 0 && !isOnlyAutoPrefix) {
-        return { err: 'Gemini composer already has unsent text; wait for current turn to finish' };
+      ${responseJs(providerCfg)}
+      ${composerJs(providerCfg)}
+      ${busyJs(providerCfg)}
+      const responses = __revResponses();
+      const ed = __revComposer();
+      if (!ed) return { err: ${JSON.stringify(providerCfg.label + ' composer not found')} };
+      if (__revIsBusy()) {
+        return { err: ${JSON.stringify(providerCfg.label + ' tab is currently generating; wait until response completes before sending new prompt')} };
       }
-      const stopBtn = document.querySelector('button[aria-label*="Stop" i], button[aria-label*="Dừng" i]');
-      const busyNow = Boolean(
-        document.querySelector('model-response .markdown[aria-busy="true"]') ||
-        document.querySelector('model-response [aria-busy="true"]') ||
-        (stopBtn && stopBtn.offsetParent !== null)
-      );
-      if (busyNow) return { err: 'Gemini tab is currently generating; wait until response completes before sending new prompt' };
       const beforeCount = responses.length;
-      const beforeText = responses.length ? extract(responses[responses.length - 1]) : '';
-      ed.focus();
-      const lines = ${JSON.stringify(fullPrompt)}.split(/\\r?\\n/);
-      ed.replaceChildren(...lines.map((l) => {
-        const p = document.createElement('p');
-        if (l) p.textContent = l;
-        else p.appendChild(document.createElement('br'));
-        return p;
-      }));
-      ed.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
-      return { ok: true, beforeCount, beforeText };
+      const beforeText = responses.length ? __revExtract(responses[responses.length - 1]) : '';
+      const beforeUrl = location.href;
+      return { ok: true, beforeCount, beforeText, beforeUrl };
     `,
       agent.tabId
     );
 
     if (snap?.err) throw new Error(snap.err);
+    await this._fillComposer(agent.tabId, providerCfg, fullPrompt);
     await delay(300);
 
-    const sent = await this.tabManager.evaluate(
-      `
-      const candidates = document.querySelectorAll('button.send-button, button[data-test-id="send-button"], .input-area-container button[aria-label*="Send" i], .input-area-container button[aria-label*="Gửi" i], input-container button[aria-label*="Send" i], input-container button[aria-label*="Gửi" i]');
-      let btn = null;
-      for (const b of candidates) {
-        const lbl = (b.getAttribute('aria-label') || '').toLowerCase();
-        if (lbl.includes('feedback') || lbl.includes('phản hồi')) continue;
-        if (!b.disabled && b.getAttribute('aria-disabled') !== 'true' && b.offsetParent !== null) { btn = b; break; }
-      }
-      if (btn) { btn.click(); return 'clicked'; }
-      const ed = document.querySelector('rich-textarea .ql-editor[contenteditable="true"], div[role="textbox"][contenteditable="true"]');
-      if (ed) {
-        ed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
-        return 'enter';
-      }
-      return 'failed';
-    `,
-      agent.tabId
-    );
+    let sent = await this._sendPromptNow(agent.tabId, providerCfg, task);
 
-    if (sent === 'failed') throw new Error(`Failed to click Send in agent "${id}" tab.`);
+    if (sent === 'failed' || sent === 'capacity') {
+      // A capacity modal only shows up after Submit, or the model may have been blocked mid-flight:
+      // switch to the next fallback model, re-fill the prompt and retry once.
+      const retryPrep = await this._ensureProviderReady(agent.tabId, providerCfg);
+      if (retryPrep?.switched) {
+        safeLog('log', `[REV Swarm] ${providerCfg.label} agent "${id}" switched model to "${retryPrep.model}" after send ${sent}; retrying`);
+        const refilled = await this._fillComposer(agent.tabId, providerCfg, fullPrompt);
+        if (refilled) {
+          await delay(300);
+          sent = await this._sendPromptNow(agent.tabId, providerCfg, task);
+        }
+      }
+    }
+
+    if (sent === 'failed' || sent === 'capacity') {
+      agent.lastError = `Failed to send prompt in ${providerCfg.label} composer (${sent})`;
+      throw new Error(`Failed to send prompt in agent "${id}" tab (${providerCfg.label}).`);
+    }
 
     this.loopConfig.enabled = true;
     agent.status = 'working';
@@ -1442,11 +2181,13 @@ class AgentSwarmManager {
     agent.completedAt = null;
     agent.beforeResponseCount = snap.beforeCount || 0;
     agent.beforeLastText = snap.beforeText || '';
+    agent.beforeUrl = snap.beforeUrl || '';
     agent._stableTicks = 0;
     agent._lastCandidateText = '';
     agent._permissionApprovedAt = 0;
     agent._notifiedTurn = null;
     agent._notifiedKey = null;
+    agent._inspectErrorSince = 0;
     agent.lastError = null;
     agent.turns += 1;
 
@@ -1469,25 +2210,19 @@ class AgentSwarmManager {
     }
 
     let dom = null;
+    const providerCfg = getProvider(agent.provider || this._getTabProvider(agent.tabId));
+    agent.provider = providerCfg.id;
     try {
       dom = await this.tabManager.evaluate(
         `
-        const responses = [...document.querySelectorAll('model-response')];
-        const extract = (el) => {
-          if (!el) return '';
-          const md = el.querySelector('.markdown') || el.querySelector('message-content') || el;
-          const clone = md.cloneNode(true);
-          clone.querySelectorAll('button, svg, mat-icon, .code-block-decoration, .follow-up-chips, [data-test-id*="suggested"]').forEach(x => x.remove());
-          return (clone.innerText || clone.textContent || '').trim();
-        };
-        const stopBtn = document.querySelector('button[aria-label*="Stop" i], button[aria-label*="Dừng" i]');
-        const busy = Boolean(
-          document.querySelector('model-response .markdown[aria-busy="true"]') ||
-          document.querySelector('model-response [aria-busy="true"]') ||
-          document.querySelector('model-response mat-progress-bar, model-response .loading-indicator, model-response .thinking-indicator, .response-streaming') ||
-          (stopBtn && stopBtn.offsetParent !== null)
-        );
+        ${responseJs(providerCfg)}
+        ${busyJs(providerCfg)}
+        const responses = __revResponses();
+        const busy = __revIsBusy();
         let allowBtn = null;
+        ${
+          providerCfg.hasPermissionBanner
+            ? `
         const btnPool = document.querySelectorAll('section.gem-banner-container button, [role="dialog"] button, model-response:last-of-type button');
         for (const b of btnPool) {
           if (b.disabled || b.getAttribute('aria-disabled') === 'true') continue;
@@ -1504,8 +2239,11 @@ class AgentSwarmManager {
             }
           }
         }
-        // Skip expensive cloneNode + innerText while Gemini is actively streaming (prevents renderer lag)
-        const lastText = !busy && responses.length ? extract(responses[responses.length - 1]) : '';
+        `
+            : ''
+        }
+        // Skip expensive cloneNode + innerText while the model is actively streaming (prevents renderer lag)
+        const lastText = !busy && responses.length ? __revExtract(responses[responses.length - 1]) : '';
         return {
           url: location.href,
           responseCount: responses.length,
@@ -1518,10 +2256,29 @@ class AgentSwarmManager {
         agent.tabId
       );
     } catch (err) {
-      agent.lastError = err?.message || String(err);
+      const errMsg = err?.message || String(err);
+      agent.lastError = errMsg;
+      const now = Date.now();
+      if (!agent._inspectErrorSince) agent._inspectErrorSince = now;
+      const failingMs = now - agent._inspectErrorSince;
+      // If a running agent's tab stays uninspectable (crashed/frozen renderer/navigation hang),
+      // transition it to error instead of leaving it stuck in working forever.
+      const INSPECT_STALL_MS = 15000;
+      if (
+        (agent.status === 'working' || agent.status === 'waiting_permission' || agent.status === 'initializing') &&
+        failingMs >= INSPECT_STALL_MS
+      ) {
+        agent.status = 'error';
+        agent.completedAt = new Date().toISOString();
+        safeLog(
+          'warn',
+          `[REV Swarm] Agent "${agent.name}" inspect failed for ${Math.round(failingMs / 1000)}s; marked as error: ${errMsg}`
+        );
+      }
     }
 
     if (dom) {
+      agent._inspectErrorSince = 0;
       const sinceAssignMs = agent.assignedAt ? Date.now() - Date.parse(agent.assignedAt) : 999999;
       const sincePermApproveMs = agent._permissionApprovedAt ? Date.now() - agent._permissionApprovedAt : 999999;
       if (dom.waitingPermission) {
@@ -1533,7 +2290,8 @@ class AgentSwarmManager {
       } else if (agent.status === 'working' || agent.status === 'waiting_permission') {
         const hasNewReply =
           dom.responseCount > agent.beforeResponseCount ||
-          (dom.lastText && dom.lastText !== agent.beforeLastText);
+          (dom.lastText && dom.lastText !== agent.beforeLastText) ||
+          Boolean(dom.url && agent.beforeUrl && dom.url !== agent.beforeUrl);
         if (hasNewReply && dom.lastText) {
           if (dom.lastText === agent._lastCandidateText) {
             agent._stableTicks = (agent._stableTicks || 0) + 1;
@@ -1567,6 +2325,9 @@ class AgentSwarmManager {
     return {
       name: agent.name,
       role: agent.role,
+      roleSource: agent.roleSource || null,
+      specialist: agent.roleKey || null,
+      provider: agent.provider || this._getTabProvider(agent.tabId),
       model: agent.model,
       tabId: agent.tabId,
       status: agent.status,
@@ -1640,6 +2401,10 @@ class AgentSwarmManager {
     return await this.status({});
   }
 
+  listRoles({ query = '', category = '', limit = 0 } = {}) {
+    return roleLibrary.listRoles({ query, category, limit });
+  }
+
   async close({ name } = {}) {
     const id = this._normalizeName(name);
     const agent = this.agents.get(id);
@@ -1654,4 +2419,4 @@ class AgentSwarmManager {
   }
 }
 
-module.exports = { AgentSwarmManager, ROLE_PRESETS };
+module.exports = { AgentSwarmManager, ROLE_PRESETS, PROVIDER_DEFS, getProvider, roleLibrary };

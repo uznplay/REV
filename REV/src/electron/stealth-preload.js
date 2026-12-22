@@ -6,11 +6,13 @@ const CHROME_MAJOR = CHROME_VERSION.split('.')[0] || '134';
 const injectScript = `
 (() => {
   try {
-    // Ensure navigator.webdriver is false
-    Object.defineProperty(Navigator.prototype, 'webdriver', {
-      get: () => false,
-      configurable: true,
-    });
+    // Only patch navigator.webdriver if Blink did not already clear it (avoid non-native getter fingerprint)
+    if (navigator.webdriver === true) {
+      Object.defineProperty(Navigator.prototype, 'webdriver', {
+        get: () => false,
+        configurable: true,
+      });
+    }
 
     // Keep Page Visibility always 'visible' so background AI tabs (Gemini, AI Studio, Qwen, Z.ai)
     // never pause rendering, timers, or streaming while another tab is active on top.
@@ -105,6 +107,26 @@ const injectScript = `
         wasAlternateProtocolAvailable: false,
         connectionInfo: 'h2',
       });
+    }
+    // Align navigator.languages & permissions if missing or mismatched
+    if (!Array.isArray(navigator.languages) || navigator.languages.length === 0) {
+      Object.defineProperty(Navigator.prototype, 'languages', {
+        get: () => ['en-US', 'en'],
+        configurable: true,
+      });
+    }
+    if (window.outerWidth === 0 && window.innerWidth > 0) {
+      Object.defineProperty(window, 'outerWidth', { get: () => window.innerWidth, configurable: true });
+      Object.defineProperty(window, 'outerHeight', { get: () => window.innerHeight + 80, configurable: true });
+    }
+    if (navigator.permissions && typeof navigator.permissions.query === 'function') {
+      const origQuery = navigator.permissions.query.bind(navigator.permissions);
+      navigator.permissions.query = (params) => {
+        if (params && params.name === 'notifications' && typeof Notification !== 'undefined') {
+          return Promise.resolve({ state: Notification.permission === 'default' ? 'prompt' : Notification.permission, onchange: null });
+        }
+        return origQuery(params);
+      };
     }
     Object.defineProperty(window, 'chrome', {
       value: chromeObj,
