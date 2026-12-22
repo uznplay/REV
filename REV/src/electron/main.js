@@ -11,6 +11,7 @@ const { OmniRouteManager } = require('./omniroute-manager');
 const { EmbeddedMcpServer } = require('./embedded-mcp-server');
 const { YouTubeUploader } = require('./youtube-uploader');
 const { YouTubeAccountManager } = require('./youtube-account-manager');
+const { checkForUpdates, downloadAndLaunchUpdate } = require('./github-updater');
 
 function safeLog(level, ...args) {
   const method = level === 'warn' || level === 'error' ? level : 'log';
@@ -446,6 +447,29 @@ async function createMainWindow() {
   global.__REV_YOUTUBE_UPLOADER__ = youtubeUploader;
   global.__REV_YOUTUBE_ACCOUNTS__ = youtubeAccountManager;
   global.__REV_EMBEDDED_MCP__ = embeddedMcpServer;
+
+  // Auto-check GitHub for newer releases shortly after startup (only notifies if a newer version exists)
+  setTimeout(async () => {
+    try {
+      const info = await checkForUpdates();
+      if (info?.ok && info.updateAvailable && info.installerUrl && mainWindow && !mainWindow.isDestroyed()) {
+        const { response } = await dialog.showMessageBox(mainWindow, {
+          type: 'info',
+          title: 'Có bản cập nhật REV 2 mới',
+          message: `Đã có phiên bản mới: v${info.latestVersion} (${info.installerSizeMB || '?'} MB)`,
+          detail: `Phiên bản hiện tại: v${info.currentVersion}\n\n${info.notes || 'Bấm "Tải & Cài ngay" để tự tải và mở bộ cài mới.'}`,
+          buttons: ['Tải & Cài ngay', 'Để sau'],
+          defaultId: 0,
+          cancelId: 1,
+        });
+        if (response === 0) {
+          await downloadAndLaunchUpdate(info.installerUrl, info.installerName);
+        }
+      }
+    } catch {
+      /* silent when offline */
+    }
+  }, 3000);
 
   // Auto-recheck any recently uploaded videos still marked Pending / Unknown / Processing shortly after startup
   setTimeout(async () => {
