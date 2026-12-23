@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
-const { WebContentsView, session } = require('electron');
+const { WebContentsView, session, clipboard, nativeImage } = require('electron');
 const { matchesAny } = require('../shared/url-match');
 
 const NEW_TAB_URL = pathToFileURL(path.join(__dirname, 'ui', 'newtab.html')).href;
@@ -683,31 +683,58 @@ class TabManager {
 
   async screenshot({ tabId, selector, format = 'png' } = {}) {
     const tab = this.getTab(tabId);
+    const prevTabId = this.activeTabId;
+    const needSwitch = prevTabId && prevTabId !== tab.id;
     let rect = undefined;
 
-    if (selector) {
-      const box = await tab.webContents.executeJavaScript(`
-        (() => {
-          const el = document.querySelector(${JSON.stringify(selector)});
-          if (!el) return null;
-          el.scrollIntoView({ block: 'center', inline: 'center' });
-          const r = el.getBoundingClientRect();
-          return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
-        })()
-      `);
-      if (!box || box.width <= 0 || box.height <= 0) {
-        throw new Error(`Element not found or not visible: ${selector}`);
+    try {
+      if (needSwitch) {
+        this.switchTab(tab.id);
+        await new Promise((r) => setTimeout(r, 180));
       }
-      rect = box;
-    }
+      if (selector) {
+        const box = await tab.webContents.executeJavaScript(`
+          (() => {
+            const el = document.querySelector(${JSON.stringify(selector)});
+            if (!el) return null;
+            el.scrollIntoView({ block: 'center', inline: 'center' });
+            const r = el.getBoundingClientRect();
+            return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
+          })()
+        `);
+        if (!box || box.width <= 0 || box.height <= 0) {
+          throw new Error(`Element not found or not visible: ${selector}`);
+        }
+        rect = box;
+      }
 
-    const image = await tab.webContents.capturePage(rect);
-    const buf = format === 'jpeg' ? image.toJPEG(85) : image.toPNG();
-    return {
-      mimeType: format === 'jpeg' ? 'image/jpeg' : 'image/png',
-      base64: buf.toString('base64'),
-      size: image.getSize(),
-    };
+      let buf;
+      let size = null;
+      try {
+        const image = await tab.webContents.capturePage(rect);
+        buf = format === 'jpeg' ? image.toJPEG(85) : image.toPNG();
+        size = image.getSize();
+      } catch (capErr) {
+        // Fallback to CDP Page.captureScreenshot (works even when window is minimized or occluded)
+        const wasAttached = tab.webContents.debugger.isAttached();
+        if (!wasAttached) this._attachDebugger(tab);
+        const cdpRes = await tab.webContents.debugger.sendCommand('Page.captureScreenshot', {
+          format: format === 'jpeg' ? 'jpeg' : 'png',
+          quality: format === 'jpeg' ? 85 : undefined,
+          clip: rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height, scale: 1 } : undefined,
+        });
+        buf = Buffer.from(String(cdpRes?.data || ''), 'base64');
+      }
+      return {
+        mimeType: format === 'jpeg' ? 'image/jpeg' : 'image/png',
+        base64: buf.toString('base64'),
+        size,
+      };
+    } finally {
+      if (needSwitch && prevTabId && this.tabs.has(prevTabId)) {
+        try { this.switchTab(prevTabId); } catch {}
+      }
+    }
   }
 
   async inspectPage({ tabId, selector, maxLength = 30000 } = {}) {
@@ -980,6 +1007,41 @@ class TabManager {
     }
     await tab.webContents.insertText(String(text));
     return { typed: true, length: String(text).length };
+  }
+
+  async pasteImage({ base64, mimeType = 'image/png', tabId, selector } = {}) {
+    const tab = this.getTab(tabId);
+    if (!base64) throw new Error('Image base64 is required');
+    const buf = Buffer.from(String(base64), 'base64');
+    const img = nativeImage.createFromBuffer(buf);
+    if (img.isEmpty()) throw new Error('Invalid image buffer for clipboard paste');
+    const prevTabId = this.activeTabId;
+    const needSwitch = prevTabId && prevTabId !== tab.id;
+    const prevText = clipboard.readText();
+    clipboard.writeImage(img);
+    try {
+      if (needSwitch) {
+        this.switchTab(tab.id);
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      if (selector) {
+        await this.humanClick({ selector, tabId: tab.id }).catch(() => {});
+        await new Promise((r) => setTimeout(r, 120));
+      }
+      tab.webContents.focus();
+      tab.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'V', modifiers: ['control'] });
+      await new Promise((r) => setTimeout(r, 40));
+      tab.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'V', modifiers: ['control'] });
+      await new Promise((r) => setTimeout(r, 750));
+    } finally {
+      if (needSwitch && prevTabId && this.tabs.has(prevTabId)) {
+        try { this.switchTab(prevTabId); } catch {}
+      }
+      if (prevText) {
+        try { clipboard.writeText(prevText); } catch {}
+      }
+    }
+    return { pasted: true, mimeType, bytes: buf.length };
   }
 
   async dragAndDrop({ sourceSelector, targetSelector, tabId }) {

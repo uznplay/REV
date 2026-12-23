@@ -1182,9 +1182,11 @@ function registerAgentIdeTools(server, options = {}) {
       adopt_tab_id: z.string().optional().describe('Optional existing tab ID to adopt as the sub-agent tab instead of opening a new one (provider is auto-detected from the tab URL if omitted). Fails if the tab belongs to another agent; clears Master role if the tab was Master.'),
       max_agents: z.number().int().min(1).max(16).optional().describe('Raise the concurrent sub-agent cap (default: 1). Exceeding the cap returns an error listing active agents.'),
       reuse_role: z.boolean().optional().describe('Opt-in: reuse an existing agent with the same specialist role (default: false — always spawn under the requested name).'),
+      workspace_dir: z.string().optional().describe('Optional workspace root directory for REV Code Mode (defaults to current workspace root)'),
+      code_mode: z.boolean().optional().describe('Enable REV Code Mode (```rev-code``` sandbox execution) for chat-only providers like Qwen/z.ai (default: true)'),
     },
     READ_ONLY,
-    async ({ name, role, provider, system_prompt, activate, adopt_tab_id, max_agents, reuse_role }) =>
+    async ({ name, role, provider, system_prompt, activate, adopt_tab_id, max_agents, reuse_role, workspace_dir, code_mode }) =>
       asJson(
         await browserRpc.call('agent.spawn', {
           name,
@@ -1195,6 +1197,8 @@ function registerAgentIdeTools(server, options = {}) {
           adoptTabId: adopt_tab_id,
           maxAgents: max_agents,
           reuseRole: reuse_role,
+          workspaceDir: workspace_dir,
+          codeMode: code_mode,
         })
       )
   );
@@ -1202,19 +1206,23 @@ function registerAgentIdeTools(server, options = {}) {
   registerTool(
     server,
     'agent_assign',
-    'Assign a task or follow-up message to a spawned sub-agent tab (Gemini, Qwen, or z.ai). Returns immediately (non-blocking) so you can dispatch multiple workers in parallel; monitor progress with agent_status and wait for the pushed [SWARM EVENT - SUB-AGENT REPORT]. Note: new_chat=true is currently ignored — the task is sent into the existing chat (close and re-spawn the agent for a fresh chat).',
+    'Assign a task or follow-up message to a spawned sub-agent tab (Gemini, Qwen, or z.ai). Returns immediately (non-blocking) so you can dispatch multiple workers in parallel; monitor progress with agent_status and wait for the pushed [SWARM EVENT - SUB-AGENT REPORT]. Note: new_chat=true is currently ignored — the task is always sent into the existing chat; close and re-spawn for a new chat.',
     {
       name: z.string().describe('Name of the spawned sub-agent'),
       task: z.string().describe('Clear task instructions, target files, and definition of done'),
       new_chat: z.boolean().optional().describe('Currently ignored: the task is always sent to the existing chat; close and re-spawn for a new chat'),
+      workspace_dir: z.string().optional().describe('Optional workspace root directory for REV Code Mode'),
+      code_mode: z.boolean().optional().describe('Override REV Code Mode enabled/disabled for this task'),
     },
     READ_ONLY,
-    async ({ name, task, new_chat }) =>
+    async ({ name, task, new_chat, workspace_dir, code_mode }) =>
       asJson(
         await browserRpc.call('agent.assign', {
           name,
           task,
           newChat: new_chat,
+          workspaceDir: workspace_dir,
+          codeMode: code_mode,
         })
       )
   );

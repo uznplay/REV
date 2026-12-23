@@ -9,6 +9,11 @@ const path = require('path');
 const crypto = require('crypto');
 const { workspace } = require('../platform/workspace');
 const roleLibrary = require('./agent-role-library');
+const { CODE_MODE_PROMPT_HINT, extractRevCodeBlocks, runCodeModeBlock } = require('./code-mode-runner');
+let electronClipboard = null;
+try {
+  electronClipboard = require('electron')?.clipboard || null;
+} catch {}
 
 const GEMINI_APP_URL = 'https://gemini.google.com/devmode';
 const REV_AGENT_IDE_MENTION = '@Rev Unified';
@@ -53,7 +58,7 @@ const PROVIDER_DEFS = {
       'rich-textarea .ql-editor[contenteditable="true"], .ql-editor[role="textbox"][contenteditable="true"], div[role="textbox"][contenteditable="true"]',
     composerHostSelector: 'rich-textarea, .input-area, [class*="input-box"], [class*="chat-input"], [class*="composer"]',
     sendSelector:
-      'button.send-button, button[data-test-id="send-button"], .input-area-container button[aria-label*="Send" i], .input-area-container button[aria-label*="Gửi" i], input-container button[aria-label*="Send" i], input-container button[aria-label*="Gửi" i]',
+      'gem-icon-button button[aria-label*="Send" i], gem-icon-button button[aria-label*="Gửi" i], button[aria-label="Send message" i], button[aria-label="Gửi tin nhắn" i], button.send-button, button[data-test-id="send-button"], .input-area-container button[aria-label*="Send" i], .input-area-container button[aria-label*="Gửi" i], input-container button[aria-label*="Send" i], input-container button[aria-label*="Gửi" i]',
     stopSelector: 'button[aria-label*="Stop" i], button[aria-label*="Dừng" i]',
     responseSelector: 'model-response',
     extractSelector: '.markdown, message-content',
@@ -237,9 +242,12 @@ function buildSubAgentPrompt(agent, task) {
   const roleHeader = `Role: SubAgent (${agent.name} / ${agent.role})`;
   const leafRule =
     'You are a LEAF WORKER: do NOT spawn or coordinate other sub-agents (never call agent_spawn, agent_assign, agent_loop_control, or goal_* tools). Complete this assigned task yourself and report back.';
+  const useCodeMode = !provider.requiresMcpMention && agent?.codeMode !== false;
   const execRule = provider.requiresMcpMention
     ? `${leafRule} Execute completely using Rev Agent Ide MCP tools. Do NOT stop early to ask permission for next steps and do NOT do bare-minimum / partial work ("làm đủ hoặc ít hơn" / "chỉ làm đủ hoặc thiếu"). First analyze what a complete real-world app/system in this domain actually has and needs ("xem nó có gì, như nào mới là đạt yêu cầu"), then build and verify beyond the bare minimum ("làm đầy đủ và vượt mức tối thiểu cần thiết" — full end-to-end flows, edge cases, and real verification). When a tool asks permission, wait for auto-approval and finish your work before reporting thorough evidence via [SWARM EVENT - SUB-AGENT REPORT] chat report. End your final reply with a concise status summary: DONE or BLOCKED + exact files/commands verified.`
-    : `${leafRule} Execute completely and answer directly in this chat (you have no file/terminal tools in this browser chat). Do NOT stop early to ask permission and do NOT give bare-minimum / partial work. Analyze what a complete real-world answer requires, cover full scope, edge cases, and concrete verification steps. End your final reply with a concise status summary: DONE or BLOCKED + key findings/evidence.`;
+    : useCodeMode
+      ? `${leafRule} Execute completely using REV Code Mode (\`\`\`rev-code ... \`\`\` blocks) on the workspace (you can read, search, edit, write files, and run commands in 1 shot). Do NOT guess file contents — inspect them with rev.list/rev.find/rev.read first. When completely finished, reply without \`\`\`rev-code\`\`\` and end with DONE or BLOCKED + exact findings/files verified.`
+      : `${leafRule} Execute completely and answer directly in this chat (you have no file/terminal tools in this browser chat). Do NOT stop early to ask permission and do NOT give bare-minimum / partial work. Analyze what a complete real-world answer requires, cover full scope, edge cases, and concrete verification steps. End your final reply with a concise status summary: DONE or BLOCKED + key findings/evidence.`;
   const depthRule = provider.requiresMcpMention
     ? 'You are a leaf worker — do not spawn or delegate to other sub-agents. Do NOT settle for bare-minimum or partial scope: verify real-world domain completeness, edge cases, and concrete evidence before reporting via [SWARM EVENT - SUB-AGENT REPORT].'
     : 'You are a leaf worker — do not spawn or delegate to other sub-agents. Do NOT settle for bare-minimum or partial scope: cover full real-world scope, edge cases, and concrete evidence before your final reply.';
@@ -249,9 +257,13 @@ function buildSubAgentPrompt(agent, task) {
     const lastNl = cut.lastIndexOf('\n');
     compactSysPrompt = (lastNl > 800 ? cut.slice(0, lastNl) : cut).trim();
   }
+  const codeModeSection =
+    agent.turns === 0 && useCodeMode
+      ? `\n\n${CODE_MODE_PROMPT_HINT}\nWorkspace root: ${agent.workspaceDir || workspace.paths.root}`
+      : '';
   const body =
-    agent.turns === 0 && compactSysPrompt
-      ? `${roleHeader}\n${compactSysPrompt}\n\n[ASSIGNED TASK]\n${cleanTask}\n\n[EXECUTION RULE]\n${execRule}`
+    agent.turns === 0 && (compactSysPrompt || useCodeMode)
+      ? `${roleHeader}${compactSysPrompt ? `\n${compactSysPrompt}` : ''}${codeModeSection}\n\n[ASSIGNED TASK]\n${cleanTask}\n\n[EXECUTION RULE]\n${execRule}`
       : `${roleHeader}\n\n${cleanTask}\n\n[DEPTH REMINDER]\n${depthRule}`;
   return provider.requiresMcpMention ? ensureRevAgentIdeMention(body) : body;
 }
@@ -391,8 +403,10 @@ class AgentSwarmManager {
     this.tabManager.onTabLoadedListeners.add((tabId, url) => {
       if (!this._detectProviderFromUrl(url)) return;
       if (/^https:\/\/gemini\.google\.com\/devmode/i.test(String(url || ''))) {
-        setTimeout(() => this._autoPickDevModeApp(tabId).catch(() => {}), 800);
-        setTimeout(() => this._autoPickDevModeApp(tabId).catch(() => {}), 2200);
+        setTimeout(() => this._autoPickDevModeApp(tabId).catch(() => {}), 700);
+        setTimeout(() => this._autoPickDevModeApp(tabId).catch(() => {}), 1800);
+        setTimeout(() => this._autoPickDevModeApp(tabId).catch(() => {}), 3500);
+        setTimeout(() => this._autoPickDevModeApp(tabId).catch(() => {}), 6000);
       }
       // Re-apply role flags & badge automatically whenever a Master or Sub-Agent tab reloads or navigates
       setTimeout(() => {
@@ -962,7 +976,13 @@ class AgentSwarmManager {
       return false;
     `;
     const confirmed = (state) =>
-      Boolean(state && (state.busy || state.inPage || state.queued || (state.hasComposer && state.draftLen === 0)));
+      Boolean(
+        state &&
+          (state.busy ||
+            state.queued ||
+            (state.hasComposer && state.draftLen === 0) ||
+            (state.inPage && state.draftLen === 0))
+      );
     // Give React-based composers (Qwen, z.ai) a natural human-like pause before clicking Send.
     await delay(550 + Math.floor(Math.random() * 450));
     let sendClicks = 0;
@@ -980,6 +1000,15 @@ class AgentSwarmManager {
           await delay(450);
           continue;
         }
+        const win = this.tabManager.mainWindow;
+        const canHumanClick = Boolean(
+          sendClicks === 0 &&
+            tabId === this.tabManager.activeTabId &&
+            win &&
+            !win.isDestroyed() &&
+            !win.isMinimized() &&
+            win.isVisible()
+        );
         const res = await this.tabManager.evaluate(
           `
           ${composerJs(cfg)}
@@ -991,19 +1020,22 @@ class AgentSwarmManager {
               : ''
           }
           if (__revDismissAgeModal()) return 'modal';
-          const __sendCandidates = document.querySelectorAll(${JSON.stringify(cfg.sendSelector)});
-          for (const b of __sendCandidates) {
-            if (!b || b.tagName !== 'BUTTON') continue;
-            const lbl = (b.getAttribute('aria-label') || '').toLowerCase();
-            if (lbl.includes('feedback') || lbl.includes('phản hồi') || lbl.includes('stop') || lbl.includes('dừng')) continue;
-            if (b.disabled || b.getAttribute('aria-disabled') === 'true') continue;
-            const r = b.getBoundingClientRect();
-            if (r && r.width > 0 && r.height > 0) {
-              return {
-                action: 'need_human_click',
-                x: r.left + r.width * (0.35 + Math.random() * 0.3),
-                y: r.top + r.height * (0.35 + Math.random() * 0.3),
-              };
+          const __useHumanClick = ${JSON.stringify(canHumanClick)};
+          if (__useHumanClick) {
+            const __sendCandidates = document.querySelectorAll(${JSON.stringify(cfg.sendSelector)});
+            for (const b of __sendCandidates) {
+              if (!b || b.tagName !== 'BUTTON') continue;
+              const lbl = (b.getAttribute('aria-label') || '').toLowerCase();
+              if (lbl.includes('feedback') || lbl.includes('phản hồi') || lbl.includes('stop') || lbl.includes('dừng')) continue;
+              if (b.disabled || b.getAttribute('aria-disabled') === 'true') continue;
+              const r = b.getBoundingClientRect();
+              if (r && r.width > 0 && r.height > 0) {
+                return {
+                  action: 'need_human_click',
+                  x: r.left + r.width * (0.35 + Math.random() * 0.3),
+                  y: r.top + r.height * (0.35 + Math.random() * 0.3),
+                };
+              }
             }
           }
           if (__revTrySend()) return 'clicked';
@@ -1623,6 +1655,9 @@ class AgentSwarmManager {
       .filter((t) => String(t.url || '').startsWith('https://gemini.google.com/'));
     for (const tab of tabs) {
       try {
+        if (/^https:\/\/gemini\.google\.com\/devmode/i.test(String(tab.url || ''))) {
+          await this._autoPickDevModeApp(tab.id).catch(() => {});
+        }
         await this._clickAlwaysAllowInTab(tab.id);
       } catch {
         /* ignore tab mid-navigation */
@@ -1700,18 +1735,21 @@ class AgentSwarmManager {
       for (const agent of this.agents.values()) {
         const isActive = agent.status === 'working' || agent.status === 'waiting_permission';
         const preKey = `${agent.turns}:${agent._completionSeq || 0}`;
-        // Also report agents that already transitioned to error (e.g. via status()) before this tick
-        const isUnreportedError = agent.status === 'error' && agent.turns > 0 && agent._notifiedKey !== preKey;
-        if (!isActive && !isUnreportedError) continue;
+        // Also report agents that already transitioned to done/error (e.g. via status()) before this tick
+        const alreadyReportedThisAssign = Boolean(agent.assignedAt && agent._reportedAssignId === agent.assignedAt);
+        const isUnreportedDone = agent.status === 'done' && agent.turns > 0 && !alreadyReportedThisAssign && agent._notifiedKey !== preKey;
+        const isUnreportedError = agent.status === 'error' && agent.turns > 0 && !alreadyReportedThisAssign && agent._notifiedKey !== preKey;
+        if (!isActive && !isUnreportedError && !isUnreportedDone) continue;
         const info = isActive ? await this._inspectAgent(agent) : this._serialize(agent, null);
         if (info.status === 'waiting_permission' && this.loopConfig.autoApprove) {
           await this.approve({ name: agent.name, always: true }).catch(() => { });
           continue;
         }
         const turnKey = `${agent.turns}:${agent._completionSeq || 0}`;
-        if ((info.status === 'done' || info.status === 'error') && agent._notifiedKey !== turnKey) {
+        if ((info.status === 'done' || info.status === 'error') && !agent._codeModeBusy && !alreadyReportedThisAssign && agent._notifiedKey !== turnKey) {
           agent._notifiedKey = turnKey;
           agent._notifiedTurn = agent.turns;
+          agent._reportedAssignId = agent.assignedAt || turnKey;
           this._attachEvidenceToActiveGoals(info, agent.lastResponse || '');
           completedNow.push(info);
         }
@@ -1843,7 +1881,16 @@ class AgentSwarmManager {
         tabId
       );
       if (!target) return null;
-      if (target.hasBox) {
+      const win = this.tabManager.mainWindow;
+      const canHumanClick = Boolean(
+        target.hasBox &&
+          tabId === this.tabManager.activeTabId &&
+          win &&
+          !win.isDestroyed() &&
+          !win.isMinimized() &&
+          win.isVisible()
+      );
+      if (canHumanClick) {
         const tab = this.tabManager.getTab(tabId);
         const x = Math.round(target.x);
         const y = Math.round(target.y);
@@ -1873,6 +1920,117 @@ class AgentSwarmManager {
       return target.title;
     } catch {
       return null;
+    }
+  }
+
+  async _extractCodeModeBlocks(tabId, pCfg, rawText) {
+    const inline = extractRevCodeBlocks(rawText);
+    if (inline.length > 0) return inline;
+
+    try {
+      const domBlocks = await this.tabManager.evaluate(
+        `
+        ${responseJs(pCfg)}
+        const responses = __revResponses();
+        const last = responses[responses.length - 1];
+        if (!last) return [];
+        const pres = [...last.querySelectorAll('pre')];
+        const out = [];
+        for (let i = 0; i < pres.length; i++) {
+          const p = pres[i];
+          const headerText = (p.querySelector('[class*="header"], [class*="lang"]')?.innerText || '').trim();
+          const bodyCls = p.querySelector('[class*="rev-code"], [class*="rev_code"]')?.className || '';
+          const codeEl = p.querySelector('code');
+          const codeCls = codeEl?.className || '';
+          const isRevCode = /rev[-_]?code/i.test(headerText + ' ' + bodyCls + ' ' + codeCls);
+          if (!isRevCode) continue;
+          const isVirtualized = p.classList.contains('qwen-markdown-code') || Boolean(p.querySelector('.qwen-markdown-code-editor-viewport, .cm-editor'));
+          const copyBtn = p.querySelector('button[aria-label*="copy" i], [class*="copy"]');
+          out.push({
+            index: i,
+            isVirtualized,
+            hasCopyBtn: Boolean(copyBtn),
+            rawCode: !isVirtualized && codeEl ? (codeEl.innerText || codeEl.textContent || '') : '',
+          });
+        }
+        return out;
+        `,
+        tabId
+      );
+
+      if (!Array.isArray(domBlocks) || domBlocks.length === 0) return [];
+      const collected = [];
+      for (const blk of domBlocks) {
+        if (blk.rawCode && blk.rawCode.trim()) {
+          collected.push(blk.rawCode.trim());
+          continue;
+        }
+        let gotCode = '';
+        if (blk.hasCopyBtn && electronClipboard) {
+          const prevTabId = this.tabManager.activeTabId;
+          const needSwitch = prevTabId && prevTabId !== tabId;
+          const sentinel = `__REV_CLIP_${Date.now()}_${Math.random()}__`;
+          const prevClip = electronClipboard.readText();
+          electronClipboard.writeText(sentinel);
+          try {
+            if (needSwitch) {
+              this.tabManager.switchTab(tabId);
+              await delay(150);
+            }
+            const clicked = await this.tabManager.evaluate(
+              `
+              ${responseJs(pCfg)}
+              const responses = __revResponses();
+              const last = responses[responses.length - 1];
+              const pres = last ? [...last.querySelectorAll('pre')] : [];
+              const p = pres[${blk.index}];
+              const copyBtn = p ? p.querySelector('button[aria-label*="copy" i], [class*="copy"]') : null;
+              if (copyBtn) { copyBtn.click(); return true; }
+              return false;
+              `,
+              tabId
+            );
+            if (clicked) {
+              await delay(220);
+              const copied = electronClipboard.readText();
+              if (copied && copied !== sentinel && !/^\s*\d+(?:\s+\d+)*\s*$/.test(copied)) {
+                gotCode = copied.trim();
+              }
+            }
+          } finally {
+            if (needSwitch && prevTabId && this.tabManager.tabs?.has(prevTabId)) {
+              try { this.tabManager.switchTab(prevTabId); } catch {}
+            }
+            try { electronClipboard.writeText(prevClip); } catch {}
+          }
+        }
+        if (!gotCode) {
+          const fallbackText = await this.tabManager.evaluate(
+            `
+            ${responseJs(pCfg)}
+            const responses = __revResponses();
+            const last = responses[responses.length - 1];
+            const pres = last ? [...last.querySelectorAll('pre')] : [];
+            const p = pres[${blk.index}];
+            if (!p) return '';
+            const body = p.querySelector('.qwen-markdown-code-body, code') || p;
+            return (body.innerText || body.textContent || '');
+            `,
+            tabId
+          );
+          const cleaned = String(fallbackText || '')
+            .replace(/\u00a0/g, ' ')
+            .split(/\r?\n/)
+            .filter((ln) => !/^\s*(?:rev[-_]?code|\d+)\s*$/i.test(ln))
+            .join('\n')
+            .trim();
+          if (cleaned) gotCode = cleaned;
+        }
+        if (gotCode) collected.push(gotCode);
+      }
+      return collected;
+    } catch {
+      return [];
     }
   }
 
@@ -1946,7 +2104,7 @@ class AgentSwarmManager {
     return null;
   }
 
-  async spawn({ name, role = 'general', systemPrompt = '', activate = false, reuseRole = false, adoptTabId = null, maxAgents, provider = null } = {}) {
+  async spawn({ name, role = 'general', systemPrompt = '', activate = false, reuseRole = false, adoptTabId = null, maxAgents, provider = null, workspaceDir = null, codeMode = undefined } = {}) {
     const id = this._normalizeName(name);
     if (provider !== undefined && provider !== null && String(provider).trim() !== '') {
       getProvider(provider); // validate early, throws on unsupported provider
@@ -2070,6 +2228,9 @@ class AgentSwarmManager {
       roleKey,
       roleSource,
       provider: providerId,
+      codeMode: codeMode !== undefined ? Boolean(codeMode) : !providerCfg.requiresMcpMention,
+      workspaceDir: workspaceDir || null,
+      _codeModeRounds: 0,
       systemPrompt: [preset, systemPrompt].filter(Boolean).join('\n\n'),
       model: null,
       tabId: tab.id,
@@ -2105,11 +2266,29 @@ class AgentSwarmManager {
     return { reused: false, agent: await this._inspectAgent(agent) };
   }
 
-  async assign({ name, task, newChat = false, peerMode = false, scope = '' } = {}) {
+  async assign({ name, task, newChat = false, peerMode = false, scope = '', workspaceDir = null, codeMode = undefined } = {}) {
     const id = this._normalizeName(name);
     const agent = this.agents.get(id);
     if (!agent) throw new Error(`Agent "${id}" not found. Call agent_spawn first.`);
     if (!task || !String(task).trim()) throw new Error('Task prompt cannot be empty.');
+    if (workspaceDir) {
+      agent.workspaceDir = workspaceDir;
+    } else if (!agent.workspaceDir) {
+      const pathMatches = String(task).match(/[A-Za-z]:\\[^\s"'`<>|*?]+/g) || [];
+      for (const rawCandidate of pathMatches) {
+        const cand = rawCandidate.replace(/[.,;:!?)]+$/, '');
+        try {
+          if (fs.existsSync(cand) && fs.statSync(cand).isDirectory()) {
+            agent.workspaceDir = cand;
+            break;
+          }
+        } catch {}
+      }
+    }
+    if (codeMode !== undefined) agent.codeMode = Boolean(codeMode);
+    agent._codeModeRounds = 0;
+    agent._codeModeBusy = false;
+    agent._reportedAssignId = null;
     const tabInfo = this._getTabOrThrow(agent);
 
     if (newChat) {
@@ -2293,14 +2472,82 @@ class AgentSwarmManager {
           (dom.lastText && dom.lastText !== agent.beforeLastText) ||
           Boolean(dom.url && agent.beforeUrl && dom.url !== agent.beforeUrl);
         if (hasNewReply && dom.lastText) {
+          const nowMs = Date.now();
           if (dom.lastText === agent._lastCandidateText) {
             agent._stableTicks = (agent._stableTicks || 0) + 1;
+            if (!agent._stableSinceMs) agent._stableSinceMs = nowMs;
           } else {
             agent._lastCandidateText = dom.lastText;
             agent._stableTicks = 1;
+            agent._stableSinceMs = nowMs;
           }
-          // Require 2 consecutive settled inspections (~4s) so mid-tool pauses are not marked done prematurely
-          if (agent._stableTicks >= 2) {
+          const stableMs = nowMs - (agent._stableSinceMs || nowMs);
+          const trimmedReply = String(dom.lastText || '').trim();
+          const hasExplicitEnd = /\b(?:DONE|BLOCKED)\b\s*$/i.test(trimmedReply);
+          const hasClosedCodeFence = /```(?:rev[-_]?code)[\s\S]*?```/i.test(trimmedReply);
+          const requiredStableMs = hasExplicitEnd || hasClosedCodeFence ? 2500 : 8500;
+          // Require time-based stability so mid-stream pauses are never marked done prematurely
+          if (agent._stableTicks >= 2 && stableMs >= requiredStableMs) {
+            const pCfg = getProvider(agent.provider || this._getTabProvider(agent.tabId));
+            const maxCmRounds = 2;
+            const codeBlocks =
+              agent.codeMode !== false && !pCfg.requiresMcpMention && (agent._codeModeRounds || 0) < maxCmRounds && !agent._codeModeBusy
+                ? await this._extractCodeModeBlocks(agent.tabId, pCfg, dom.lastText)
+                : [];
+            if (codeBlocks.length > 0) {
+              agent._codeModeBusy = true;
+              try {
+                agent._codeModeRounds = (agent._codeModeRounds || 0) + 1;
+                const rootDir = agent.workspaceDir || workspace.paths.root;
+                const outputs = [];
+                const imagesToPaste = [];
+                for (let bi = 0; bi < codeBlocks.length; bi++) {
+                  const execRes = await runCodeModeBlock(codeBlocks[bi], {
+                    rootDir,
+                    tabManager: this.tabManager,
+                  });
+                  if (Array.isArray(execRes.images) && execRes.images.length > 0) {
+                    imagesToPaste.push(...execRes.images);
+                  }
+                  outputs.push(
+                    `[Block #${bi + 1} (${execRes.ok ? 'OK' : 'ERROR'} in ${execRes.durationMs}ms)]\n${execRes.output}`
+                  );
+                }
+                const followUp = [
+                  `[REV CODE MODE RESULT - Round ${agent._codeModeRounds}/${maxCmRounds}]`,
+                  `Workspace: ${rootDir}`,
+                  outputs.join('\n\n'),
+                  agent._codeModeRounds >= maxCmRounds
+                    ? 'Max Code Mode rounds reached. Summarize your final verified findings NOW without ```rev-code``` and end with DONE.'
+                    : 'Continue with another ```rev-code``` block if you need more operations, or summarize your final verified answer without ```rev-code``` and end with DONE.',
+                ].join('\n\n');
+                await this._fillComposer(agent.tabId, pCfg, followUp);
+                for (const img of imagesToPaste.slice(0, 3)) {
+                  await this.tabManager.pasteImage({
+                    base64: img.base64,
+                    mimeType: img.mimeType,
+                    tabId: agent.tabId,
+                    selector: pCfg.composerSelector,
+                  }).catch(() => {});
+                }
+                const sentCodeFollowup = await this._sendPromptNow(agent.tabId, pCfg, followUp);
+                if (sentCodeFollowup !== 'failed' && sentCodeFollowup !== 'capacity') {
+                  agent.status = 'working';
+                  agent.turns += 1;
+                  agent.beforeResponseCount = dom.responseCount || 0;
+                  agent.beforeLastText = dom.lastText || '';
+                  agent._lastCandidateText = '';
+                  agent._stableTicks = 0;
+                  safeLog('log', `[REV CodeMode] Executed ${codeBlocks.length} block(s) for "${agent.name}" (round ${agent._codeModeRounds}, images: ${imagesToPaste.length}) and dispatched result.`);
+                  return this._serialize(agent, dom);
+                }
+              } catch (cmErr) {
+                safeLog('warn', `[REV CodeMode] Follow-up dispatch failed for "${agent.name}": ${cmErr?.message || cmErr}`);
+              } finally {
+                agent._codeModeBusy = false;
+              }
+            }
+
             const changedFromPreviousDone = dom.lastText !== agent.lastResponse;
             agent.status = 'done';
             agent.completedAt = new Date().toISOString();
