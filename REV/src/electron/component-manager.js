@@ -1,0 +1,210 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const { execFile } = require('child_process');
+const { workspace } = require('../platform/workspace');
+
+const COMPONENTS_RELEASE_TAG = 'components-v1';
+const BASE_DOWNLOAD_URL = `https://github.com/uznplay/REV/releases/download/${COMPONENTS_RELEASE_TAG}`;
+
+const COMPONENTS_CATALOG = [
+  {
+    id: 'dnspy',
+    label: 'dnSpy + MCP',
+    dir: 'dnspy',
+    assetName: 'dnspy.zip',
+    url: `${BASE_DOWNLOAD_URL}/dnspy.zip`,
+  },
+  {
+    id: 'ghidra',
+    label: 'Ghidra 12.2',
+    dir: 'ghidra',
+    assetName: 'ghidra.zip',
+    url: `${BASE_DOWNLOAD_URL}/ghidra.zip`,
+  },
+  {
+    id: 'rea',
+    label: 'REA',
+    dir: 'rea',
+    assetName: 'rea.zip',
+    url: `${BASE_DOWNLOAD_URL}/rea.zip`,
+  },
+  {
+    id: 'omniroute',
+    label: 'OmniRoute',
+    dir: 'omniroute',
+    assetName: 'omniroute.zip',
+    url: `${BASE_DOWNLOAD_URL}/omniroute.zip`,
+  },
+];
+
+const installState = {
+  active: false,
+  currentId: '',
+  currentLabel: '',
+  phase: 'idle', // idle | downloading | extracting | done | error
+  downloadedMB: 0,
+  totalMB: 0,
+  percent: 0,
+  speedMBps: 0,
+  queueIndex: 0,
+  queueTotal: 0,
+  error: null,
+};
+
+function isComponentInstalled(dirName) {
+  try {
+    const target = path.join(workspace.paths.componentsDir, dirName);
+    if (!fs.existsSync(target)) return false;
+    const entries = fs.readdirSync(target);
+    return entries.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+function getComponentsStatus() {
+  const items = COMPONENTS_CATALOG.map((c) => ({
+    id: c.id,
+    label: c.label,
+    dir: c.dir,
+    installed: isComponentInstalled(c.dir),
+  }));
+  return {
+    ok: true,
+    componentsDir: workspace.paths.componentsDir,
+    items,
+    missingCount: items.filter((i) => !i.installed).length,
+    installState: { ...installState },
+  };
+}
+
+function extractArchive(zipPath, destDir) {
+  fs.mkdirSync(destDir, { recursive: true });
+  return new Promise((resolve, reject) => {
+    // Windows 10/11 built-in tar.exe extracts .zip much faster than PowerShell Expand-Archive
+    execFile('tar.exe', ['-xf', zipPath, '-C', destDir], { windowsHide: true, timeout: 600000 }, (err) => {
+      if (!err) return resolve();
+      execFile(
+        'powershell',
+        ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${zipPath}' -DestinationPath '${destDir}' -Force`],
+        { windowsHide: true, timeout: 600000 },
+        (psErr) => {
+          if (psErr) return reject(psErr);
+          resolve();
+        }
+      );
+    });
+  });
+}
+
+async function installOneComponent(comp) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `rev-comp-${comp.id}-`));
+  const zipPath = path.join(tmpDir, comp.assetName);
+  const destDir = path.join(workspace.paths.componentsDir, comp.dir);
+
+  Object.assign(installState, {
+    currentId: comp.id,
+    currentLabel: comp.label,
+    phase: 'downloading',
+    downloadedMB: 0,
+    totalMB: 0,
+    percent: 0,
+    speedMBps: 0,
+    error: null,
+  });
+
+  const startedAt = Date.now();
+  const ws = fs.createWriteStream(zipPath);
+  try {
+    const res = await fetch(comp.url, {
+      headers: { 'User-Agent': 'REV-Browser/ComponentInstaller' },
+    });
+    if (!res.ok) {
+      throw new Error(`Không tải được ${comp.label} (HTTP ${res.status}). Hãy đảm bảo Release "${COMPONENTS_RELEASE_TAG}" đã upload ${comp.assetName}.`);
+    }
+    const totalBytes = Number(res.headers.get('content-length') || 0);
+    installState.totalMB = totalBytes > 0 ? Number((totalBytes / 1048576).toFixed(1)) : 0;
+
+    if (res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader();
+      let downloadedBytes = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength) {
+          ws.write(Buffer.from(value));
+          downloadedBytes += value.byteLength;
+          installState.downloadedMB = Number((downloadedBytes / 1048576).toFixed(1));
+          const elapsed = Math.max(0.2, (Date.now() - startedAt) / 1000);
+          installState.speedMBps = Number((downloadedBytes / 1048576 / elapsed).toFixed(1));
+          installState.percent = totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : 0;
+        }
+      }
+    } else {
+      const buf = Buffer.from(await res.arrayBuffer());
+      ws.write(buf);
+      installState.downloadedMB = Number((buf.length / 1048576).toFixed(1));
+      installState.totalMB = installState.downloadedMB;
+      installState.percent = 100;
+    }
+
+    await new Promise((resolve, reject) => {
+      ws.on('finish', resolve);
+      ws.on('error', reject);
+      ws.end();
+    });
+
+    installState.phase = 'extracting';
+    installState.percent = 100;
+    await extractArchive(zipPath, destDir);
+  } finally {
+    try { ws.destroy(); } catch {}
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+async function startInstallComponents(targetId = 'all') {
+  if (installState.active) {
+    return { ok: true, alreadyRunning: true, installState: { ...installState } };
+  }
+  const targets =
+    targetId === 'all'
+      ? COMPONENTS_CATALOG.filter((c) => !isComponentInstalled(c.dir))
+      : COMPONENTS_CATALOG.filter((c) => c.id === targetId);
+
+  if (targets.length === 0) {
+    return { ok: true, nothingToInstall: true, message: 'Tất cả components đã có sẵn.' };
+  }
+
+  installState.active = true;
+  installState.error = null;
+  installState.queueTotal = targets.length;
+  installState.queueIndex = 0;
+
+  (async () => {
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        installState.queueIndex = i + 1;
+        await installOneComponent(targets[i]);
+      }
+      installState.phase = 'done';
+      installState.active = false;
+    } catch (err) {
+      installState.phase = 'error';
+      installState.error = err?.message || String(err);
+      installState.active = false;
+    }
+  })();
+
+  return { ok: true, started: true, count: targets.length };
+}
+
+module.exports = {
+  COMPONENTS_RELEASE_TAG,
+  COMPONENTS_CATALOG,
+  getComponentsStatus,
+  startInstallComponents,
+};

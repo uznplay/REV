@@ -7,6 +7,7 @@ const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/ser
 const { registerRevBrowserTools, REV_MCP_INSTRUCTIONS } = require('../rev-mcp-tools');
 const { workspace } = require('../platform/workspace');
 const { checkForUpdates, getDownloadProgress, downloadAndLaunchUpdate, applyLightweightUpdate, gitPullUpdate } = require('./github-updater');
+const { getComponentsStatus, startInstallComponents } = require('./component-manager');
 
 function findNgrokBin() {
   const localApp = process.env.LOCALAPPDATA || '';
@@ -321,6 +322,25 @@ class EmbeddedMcpServer {
               res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
               res.end(JSON.stringify(out));
             }
+          } catch (err) {
+            res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: err?.message || String(err) }));
+          }
+          return;
+        }
+
+        // Components (Ghidra, REA, dnSpy, OmniRoute) Downloader API
+        if (req.method === 'GET' && pathname === '/api/components/status') {
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(getComponentsStatus()));
+          return;
+        }
+        if (req.method === 'POST' && pathname === '/api/components/install') {
+          try {
+            const body = await readJsonBody(req);
+            const out = await startInstallComponents(body.id || 'all');
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify(out));
           } catch (err) {
             res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: false, error: err?.message || String(err) }));

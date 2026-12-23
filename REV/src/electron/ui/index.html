@@ -1015,6 +1015,23 @@
       background: linear-gradient(90deg, #3b82f6 0%, #10b981 100%);
       transition: width 0.25s ease;
     }
+    .yt-comp-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 6px;
+      font-size: 10.5px;
+      font-weight: 500;
+      background: rgba(255, 255, 255, 0.06);
+      color: #a1a1aa;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .yt-comp-pill.installed {
+      background: rgba(16, 185, 129, 0.14);
+      color: #4ade80;
+      border-color: rgba(16, 185, 129, 0.3);
+    }
   </style>
 </head>
 <body>
@@ -1121,6 +1138,23 @@
         </div>
         <div class="yt-update-progress-track">
           <div class="yt-update-progress-fill" id="ytUpdateProgressFill"></div>
+        </div>
+      </div>
+
+      <div class="yt-update-card" style="flex-direction:column; align-items:stretch; gap:8px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+          <span class="yt-update-badge">Components (RE &amp; AI)</span>
+          <button class="yt-update-install-btn" style="display:inline-flex;" id="ytInstallCompBtn">&#8595; Tải Components</button>
+        </div>
+        <div id="ytCompPills" style="display:flex; flex-wrap:wrap; gap:5px;"></div>
+        <div class="yt-update-progress-wrap" id="ytCompProgressWrap" style="padding:6px 8px;">
+          <div style="display:flex; justify-content:space-between; font-size:11px; color:#d4d4d8;">
+            <span id="ytCompProgressText">Đang chuẩn bị...</span>
+            <span id="ytCompProgressPct" style="font-weight:600; color:#4ade80;">0%</span>
+          </div>
+          <div class="yt-update-progress-track">
+            <div class="yt-update-progress-fill" id="ytCompProgressFill"></div>
+          </div>
         </div>
       </div>
     </div>

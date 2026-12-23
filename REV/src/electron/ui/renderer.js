@@ -1389,6 +1389,96 @@ ytInstallUpdateBtn.addEventListener('click', async () => {
   }
 });
 
+// Components (Ghidra, REA, dnSpy, OmniRoute) Downloader UI
+const ytInstallCompBtn = document.getElementById('ytInstallCompBtn');
+const ytCompPills = document.getElementById('ytCompPills');
+const ytCompProgressWrap = document.getElementById('ytCompProgressWrap');
+const ytCompProgressText = document.getElementById('ytCompProgressText');
+const ytCompProgressPct = document.getElementById('ytCompProgressPct');
+const ytCompProgressFill = document.getElementById('ytCompProgressFill');
+
+async function refreshComponentsStatus() {
+  try {
+    const res = await fetch('http://127.0.0.1:9334/api/components/status');
+    const data = await res.json();
+    if (!data?.ok) return data;
+    if (ytCompPills && Array.isArray(data.items)) {
+      ytCompPills.innerHTML = data.items
+        .map((c) => `<span class="yt-comp-pill ${c.installed ? 'installed' : ''}">${c.installed ? '&#10003;' : '&#9675;'} ${c.label}</span>`)
+        .join('');
+    }
+    if (ytInstallCompBtn) {
+      if (data.missingCount === 0) {
+        ytInstallCompBtn.disabled = true;
+        ytInstallCompBtn.textContent = 'Đã đủ Components';
+      } else if (!data.installState?.active) {
+        ytInstallCompBtn.disabled = false;
+        ytInstallCompBtn.innerHTML = `&#8595; Tải Components (${data.missingCount})`;
+      }
+    }
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+if (ytInstallCompBtn) {
+  ytInstallCompBtn.addEventListener('click', async () => {
+    ytInstallCompBtn.disabled = true;
+    ytInstallCompBtn.textContent = 'Đang tải...';
+    if (ytCompProgressWrap) ytCompProgressWrap.style.display = 'flex';
+    if (ytCompProgressText) ytCompProgressText.textContent = 'Đang bắt đầu...';
+    if (ytCompProgressPct) ytCompProgressPct.textContent = '0%';
+    if (ytCompProgressFill) ytCompProgressFill.style.width = '0%';
+
+    try {
+      const startRes = await fetch('http://127.0.0.1:9334/api/components/install', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'all' }),
+      });
+      const startOut = await startRes.json();
+      if (!startRes.ok || !startOut.ok) throw new Error(startOut.error || 'Lỗi bắt đầu tải components');
+      if (startOut.nothingToInstall) {
+        if (ytCompProgressText) ytCompProgressText.textContent = startOut.message;
+        await refreshComponentsStatus();
+        return;
+      }
+
+      while (true) {
+        await new Promise((r) => setTimeout(r, 500));
+        const st = await refreshComponentsStatus();
+        const p = st?.installState;
+        if (!p) break;
+        if (p.phase === 'error') throw new Error(p.error || 'Lỗi tải component');
+        const pct = Number(p.percent || 0);
+        if (ytCompProgressFill) ytCompProgressFill.style.width = `${pct}%`;
+        if (ytCompProgressPct) ytCompProgressPct.textContent = `${pct}%`;
+        if (ytCompProgressText) {
+          if (p.phase === 'extracting') {
+            ytCompProgressText.textContent = `[${p.queueIndex}/${p.queueTotal}] Đang giải nén ${p.currentLabel}...`;
+          } else if (p.phase === 'done') {
+            ytCompProgressText.textContent = 'Đã tải & giải nén xong tất cả!';
+          } else {
+            ytCompProgressText.textContent = p.totalMB > 0
+              ? `[${p.queueIndex}/${p.queueTotal}] ${p.currentLabel}: ${p.downloadedMB}/${p.totalMB} MB (${p.speedMBps} MB/s)`
+              : `[${p.queueIndex}/${p.queueTotal}] Đang tải ${p.currentLabel}...`;
+          }
+        }
+        if (p.phase === 'done' || (!p.active && p.phase !== 'idle')) break;
+      }
+      setYtMcpFeedback('Đã cài đặt Components xong!');
+    } catch (err) {
+      if (ytCompProgressText) ytCompProgressText.textContent = err.message;
+      setYtMcpFeedback(err.message, true);
+    } finally {
+      await refreshComponentsStatus();
+    }
+  });
+}
+
+setTimeout(refreshComponentsStatus, 1800);
+
 // Show 50/50 Split-Screen Launcher immediately on startup
 setAppMode('launcher');
 
