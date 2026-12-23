@@ -243,6 +243,9 @@ function candidatePaths(ctx, extraRoots) {
   push(raw, ctx.config.x64dbgDir);
   push(raw, path.join(ctx.rootDir, 'x64dbg'));
   push(raw, path.join(ctx.rootDir, 'vendor', 'x64dbg'));
+  push(raw, path.join(ctx.rootDir, '..', 'components', 'x64dbg'));
+  push(raw, path.join(ctx.rootDir, '..', 'components', 'x64dbg', 'release'));
+  push(raw, path.join(process.resourcesPath || '', '..', 'components', 'x64dbg'));
   for (const base of ctx.sourcesDirs || []) {
     for (const ent of listDir(ctx.fs, base)) {
       if (!ent.isDirectory()) continue;

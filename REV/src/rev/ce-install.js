@@ -204,6 +204,8 @@ function findCheatEngine(ctx, opts = {}) {
 
   const profile = ctx.env.USERPROFILE || '';
   for (const dir of [
+    path.join(ctx.rootDir || '', '..', 'components', 'cheat-engine'),
+    path.join(process.resourcesPath || '', '..', 'components', 'cheat-engine'),
     'C:\\Cheat Engine',
     'D:\\Cheat Engine',
     profile && path.join(profile, 'Desktop', 'Cheat Engine'),

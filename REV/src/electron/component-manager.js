@@ -38,6 +38,20 @@ const COMPONENTS_CATALOG = [
     assetName: 'omniroute.zip',
     url: `${BASE_DOWNLOAD_URL}/omniroute.zip`,
   },
+  {
+    id: 'x64dbg',
+    label: 'x64dbg',
+    dir: 'x64dbg',
+    assetName: 'x64dbg.zip',
+    url: `${BASE_DOWNLOAD_URL}/x64dbg.zip`,
+  },
+  {
+    id: 'cheat-engine',
+    label: 'Cheat Engine',
+    dir: 'cheat-engine',
+    assetName: 'cheat-engine.zip',
+    url: `${BASE_DOWNLOAD_URL}/cheat-engine.zip`,
+  },
 ];
 
 const installState = {
@@ -57,9 +71,18 @@ const installState = {
 function isComponentInstalled(dirName) {
   try {
     const target = path.join(workspace.paths.componentsDir, dirName);
-    if (!fs.existsSync(target)) return false;
-    const entries = fs.readdirSync(target);
-    return entries.length > 0;
+    if (fs.existsSync(target) && fs.readdirSync(target).length > 0) return true;
+    if (dirName === 'cheat-engine') {
+      const { findCeDir, createCeInstallContext } = require('../rev/ce-install');
+      if (findCeDir(createCeInstallContext(), {}, true)) return true;
+    }
+    if (dirName === 'x64dbg') {
+      const snap = path.join(workspace.paths.root, 'need adding', 'snapshot_2026-05-27_12-11', 'release', 'x96dbg.exe');
+      if (fs.existsSync(snap) || fs.existsSync('C:\\x64dbg\\x96dbg.exe') || fs.existsSync('C:\\Program Files\\x64dbg\\x96dbg.exe')) {
+        return true;
+      }
+    }
+    return false;
   } catch {
     return false;
   }
