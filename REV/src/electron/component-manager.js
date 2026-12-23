@@ -52,6 +52,15 @@ const COMPONENTS_CATALOG = [
     assetName: 'cheat-engine.zip',
     url: `${BASE_DOWNLOAD_URL}/cheat-engine.zip`,
   },
+  {
+    id: 'muse-studio',
+    label: 'Muse Studio (AI Media)',
+    dir: 'muse-studio',
+    assetName: 'muse-studio.zip',
+    url: `${BASE_DOWNLOAD_URL}/muse-studio.zip`,
+    optional: true,
+    uiRoute: '/muse',
+  },
 ];
 
 const installState = {

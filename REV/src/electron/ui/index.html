@@ -713,14 +713,25 @@
       cursor: pointer;
     }
 
-    /* 50/50 Split-Screen Mode Launcher (Clean Dark Monochrome + Red YT Logo) */
+    /* Split-Screen Mode Launcher (Auto YouTube / Muse Studio / REV Browser) */
     .split-launcher {
       position: fixed;
       inset: 0;
       z-index: 9999;
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: 1fr 1fr 1fr;
       background: #09090b;
+    }
+    .split-launcher.two-cols {
+      grid-template-columns: 1fr 1fr;
+    }
+    .split-half.muse-side {
+      border-right: 1px solid #27272a;
+    }
+    .split-half.muse-side .split-icon {
+      background: linear-gradient(135deg, #2563eb 0%, #7c3aed 100%);
+      border-color: rgba(96, 165, 250, 0.45);
+      color: #ffffff;
     }
     .split-launcher.hidden { display: none; }
     .split-half {
@@ -816,11 +827,16 @@
       background: #09090b;
       border-bottom: 1px solid #27272a;
     }
-    body.mode-youtube .yt-mode-header { display: flex; }
+    body.mode-youtube #ytModeHeader { display: flex; }
+    body.mode-muse #museModeHeader { display: flex; }
     body.mode-youtube .chrome-top,
+    body.mode-muse .chrome-top,
     body.mode-youtube .ext-menu,
+    body.mode-muse .ext-menu,
     body.mode-youtube .addons-panel,
-    body.mode-youtube .omni-sidebar { display: none !important; }
+    body.mode-muse .addons-panel,
+    body.mode-youtube .omni-sidebar,
+    body.mode-muse .omni-sidebar { display: none !important; }
     .yt-mode-brand {
       display: flex;
       align-items: center;
@@ -1053,6 +1069,22 @@
       <button class="split-cta">Vào Auto YouTube &rarr;</button>
     </div>
 
+    <div class="split-half muse-side" id="chooseMuseStudio">
+      <div class="split-icon">MS</div>
+      <div class="split-title">Muse Studio</div>
+      <div class="split-desc">
+        Tạo ảnh &amp; video AI hàng loạt bằng nhiều tài khoản Muse chạy song song, tự Batch Login lấy mã OTP, proxy riêng, tự nhắc khi từ chối và ghép video FFmpeg.
+      </div>
+      <div class="split-tags">
+        <span class="split-tag">Đa Luồng / Đa TK</span>
+        <span class="split-tag">Batch Login OTP</span>
+        <span class="split-tag">Proxy &amp; Quota</span>
+        <span class="split-tag">Auto Nudge</span>
+        <span class="split-tag">Thư Viện &amp; Ghép Video</span>
+      </div>
+      <button class="split-cta">Vào Muse Studio &rarr;</button>
+    </div>
+
     <div class="split-half rev-side" id="chooseRevBrowser">
       <div class="split-icon">R2</div>
       <div class="split-title">REV 2 Browser</div>
@@ -1067,6 +1099,18 @@
         <span class="split-tag">Reverse Engineering</span>
       </div>
       <button class="split-cta">Vào REV Browser &rarr;</button>
+    </div>
+  </div>
+
+  <!-- Dedicated Muse Studio Mode Topbar (hides tab bar & address bar) -->
+  <div class="yt-mode-header muse-mode-header" id="museModeHeader">
+    <div class="yt-mode-brand">
+      <span class="yt-mode-logo" style="background:linear-gradient(135deg,#2563eb,#7c3aed);">MS</span>
+      <span>Muse Studio</span>
+    </div>
+    <div class="yt-mode-nav">
+      <button class="yt-mode-btn" id="museModeSplitBtn" title="Quay lại màn hình chọn chế độ">&#8862; Đổi chế độ</button>
+      <button class="yt-mode-btn blue" id="museModeToBrowserBtn">Sang REV Browser &rarr;</button>
     </div>
   </div>
 
@@ -1125,7 +1169,7 @@
       <div style="height:1px; background:#27272a;"></div>
 
       <div class="yt-update-card">
-        <span class="yt-update-badge" id="ytUpdateStatus">Phiên bản: v2.0.13</span>
+        <span class="yt-update-badge" id="ytUpdateStatus">Phiên bản: v2.0.14</span>
         <div style="display:flex; align-items:center; gap:6px;">
           <button class="yt-update-btn" id="ytCheckUpdateBtn">&#8635; Kiểm tra cập nhật</button>
           <button class="yt-update-install-btn" id="ytInstallUpdateBtn">&#8595; Tải &amp; Cài</button>

@@ -76,6 +76,7 @@ const ytScheduleRow = document.getElementById('ytScheduleRow');
 // 50/50 Split-Screen Launcher & Mode Switcher elements
 const revSplitLauncher = document.getElementById('revSplitLauncher');
 const chooseAutoYoutube = document.getElementById('chooseAutoYoutube');
+const chooseMuseStudio = document.getElementById('chooseMuseStudio');
 const chooseRevBrowser = document.getElementById('chooseRevBrowser');
 const btnModeSwitch = document.getElementById('btnModeSwitch');
 const ytModeDashBtn = document.getElementById('ytModeDashBtn');
@@ -369,7 +370,16 @@ let lastTabsPayload = { tabs: [], activeTabId: null };
 
 function isYouTubeModeTab(tab) {
   const u = (tab && tab.url) || '';
-  return u.includes('/youtube') && u.includes('127.0.0.1') || u.includes('studio.youtube.com');
+  return (u.includes('/youtube') && u.includes('127.0.0.1')) || u.includes('studio.youtube.com');
+}
+
+function isMuseModeTab(tab) {
+  const u = (tab && tab.url) || '';
+  return u.includes('/muse') && u.includes('127.0.0.1');
+}
+
+function isDedicatedAppTab(tab) {
+  return isYouTubeModeTab(tab) || isMuseModeTab(tab);
 }
 
 function renderTabs({ tabs, activeTabId }) {
@@ -378,7 +388,7 @@ function renderTabs({ tabs, activeTabId }) {
 
   const visibleTabs =
     currentAppMode === 'browser'
-      ? (tabs || []).filter((t) => !isYouTubeModeTab(t))
+      ? (tabs || []).filter((t) => !isDedicatedAppTab(t))
       : (tabs || []);
 
   for (const tab of visibleTabs) {
@@ -1127,6 +1137,7 @@ async function setAppMode(mode) {
   currentAppMode = mode;
   if (mode === 'launcher') {
     document.body.classList.remove('mode-youtube');
+    document.body.classList.remove('mode-muse');
     revSplitLauncher.classList.remove('hidden');
     if (omniOpen) setOmniSidebarOpen(false);
     await window.revBrowser.setTabsHidden(true);
@@ -1137,6 +1148,7 @@ async function setAppMode(mode) {
   await window.revBrowser.setTabsHidden(false);
 
   if (mode === 'youtube') {
+    document.body.classList.remove('mode-muse');
     document.body.classList.add('mode-youtube');
     if (omniOpen) setOmniSidebarOpen(false);
     await window.revBrowser.setRightSidebarWidth(0);
@@ -1148,13 +1160,32 @@ async function setAppMode(mode) {
     return;
   }
 
+  if (mode === 'muse') {
+    document.body.classList.remove('mode-youtube');
+    document.body.classList.add('mode-muse');
+    if (omniOpen) setOmniSidebarOpen(false);
+    await window.revBrowser.setRightSidebarWidth(0);
+    await window.revBrowser.setToolbarHeight(52);
+    const port = currentEmbeddedMcp?.port || 9334;
+    const museUrl = `http://127.0.0.1:${port}/muse`;
+    const state = await window.revBrowser.getState();
+    const existing = (state.tabs || []).find((t) => String(t.url || '').startsWith(museUrl));
+    if (existing) {
+      await window.revBrowser.switchTab(existing.id);
+    } else {
+      await window.revBrowser.newTab(museUrl);
+    }
+    return;
+  }
+
   // mode === 'browser'
   document.body.classList.remove('mode-youtube');
+  document.body.classList.remove('mode-muse');
   updateToolbarHeight();
   const state = await window.revBrowser.getState();
-  const browserTabs = (state.tabs || []).filter((t) => !isYouTubeModeTab(t));
+  const browserTabs = (state.tabs || []).filter((t) => !isDedicatedAppTab(t));
   const activeTab = (state.tabs || []).find((t) => t.id === state.activeTabId);
-  if (!activeTab || isYouTubeModeTab(activeTab)) {
+  if (!activeTab || isDedicatedAppTab(activeTab)) {
     if (browserTabs.length > 0) {
       await window.revBrowser.switchTab(browserTabs[0].id);
     } else {
@@ -1166,8 +1197,30 @@ async function setAppMode(mode) {
 }
 
 chooseAutoYoutube.addEventListener('click', () => setAppMode('youtube'));
+if (chooseMuseStudio) {
+  chooseMuseStudio.addEventListener('click', () => setAppMode('muse'));
+}
 chooseRevBrowser.addEventListener('click', () => setAppMode('browser'));
+
+// Auto-hide Muse Studio launcher card if optional component is missing/disabled
+(async () => {
+  try {
+    if (!chooseMuseStudio) return;
+    const res = await fetch('http://127.0.0.1:9334/api/components/status');
+    if (!res.ok) return;
+    const data = await res.json();
+    const comp = (data.items || []).find((i) => i.id === 'muse-studio');
+    if (!comp || !comp.installed) {
+      chooseMuseStudio.style.display = 'none';
+      revSplitLauncher.classList.add('two-cols');
+    }
+  } catch {
+    // Keep launcher visible until MCP server responds.
+  }
+})();
 btnModeSwitch.addEventListener('click', () => setAppMode('launcher'));
+document.getElementById('museModeSplitBtn')?.addEventListener('click', () => setAppMode('launcher'));
+document.getElementById('museModeToBrowserBtn')?.addEventListener('click', () => setAppMode('browser'));
 ytModeSplitBtn.addEventListener('click', () => setAppMode('launcher'));
 ytModeToBrowserBtn.addEventListener('click', () => setAppMode('browser'));
 ytModeDashBtn.addEventListener('click', async () => {

@@ -170,6 +170,24 @@ function createUnifiedServer({
     registerUnpackTools(server, { z });
   }
 
+  // Optional Muse Studio component MCP tools (proxied to embedded server /api/muse/*)
+  try {
+    const museCfg = workspace.config?.components?.['muse-studio'];
+    if (!museCfg || museCfg.enabled !== false) {
+      const museDir = museCfg?.dir
+        ? path.resolve(workspace.root, museCfg.dir)
+        : path.join(workspace.paths.componentsDir, 'muse-studio');
+      const museMcpFile = path.join(museDir, 'mcp-tools.js');
+      if (fs.existsSync(museMcpFile)) {
+        const { registerMuseProxyMcpTools } = require(museMcpFile);
+        const port = workspace.browser?.embeddedMcpPort || 9334;
+        registerMuseProxyMcpTools(server, { baseUrl: `http://127.0.0.1:${port}`, z });
+      }
+    }
+  } catch (err) {
+    console.warn('[mcp-gateway] optional muse-studio tools skipped:', err?.message || err);
+  }
+
   return { server, rpc, chromeBridge, tools, getMode: () => state.mode };
 }
 

@@ -30,6 +30,12 @@
       "dir": "components/dnspy",
       "enabled": true,
       "mcpUrl": "http://127.0.0.1:3000"
+    },
+    "muse-studio": {
+      "dir": "components/muse-studio",
+      "enabled": true,
+      "optional": true,
+      "uiRoute": "/muse"
     }
   },
   "browser": {

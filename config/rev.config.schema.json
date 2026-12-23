@@ -46,6 +46,15 @@
             "enabled": { "type": "boolean" },
             "mcpUrl": { "type": "string" }
           }
+        },
+        "muse-studio": {
+          "type": "object",
+          "properties": {
+            "dir": { "type": "string" },
+            "enabled": { "type": "boolean" },
+            "optional": { "type": "boolean" },
+            "uiRoute": { "type": "string" }
+          }
         }
       }
     },

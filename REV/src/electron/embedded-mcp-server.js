@@ -9,6 +9,37 @@ const { workspace } = require('../platform/workspace');
 const { checkForUpdates, getDownloadProgress, downloadAndLaunchUpdate, applyLightweightUpdate, gitPullUpdate } = require('./github-updater');
 const { getComponentsStatus, startInstallComponents } = require('./component-manager');
 
+let __museStudioCache;
+let __museStudioError = null;
+function getOptionalMuseStudio() {
+  if (__museStudioCache) return __museStudioCache;
+  try {
+    const cfg = workspace.config?.components?.['muse-studio'];
+    if (cfg && cfg.enabled === false) {
+      __museStudioError = 'Component "muse-studio" đang tắt trong config/rev.config.json.';
+      return null;
+    }
+    const compDir = cfg?.dir
+      ? path.resolve(workspace.root, cfg.dir)
+      : path.join(workspace.paths.componentsDir, 'muse-studio');
+    const entry = path.join(compDir, 'index.js');
+    if (!fs.existsSync(entry)) {
+      __museStudioError = `Không tìm thấy ${entry}`;
+      return null;
+    }
+    const { createMuseStudio } = require(entry);
+    __museStudioCache = createMuseStudio({
+      dataDir: path.join(workspace.paths.userDataDir, 'muse-studio'),
+    });
+    __museStudioError = null;
+    return __museStudioCache;
+  } catch (err) {
+    __museStudioError = err?.message || String(err);
+    console.warn('[muse-studio] optional component failed to load:', __museStudioError);
+    return null;
+  }
+}
+
 function findNgrokBin() {
   const localApp = process.env.LOCALAPPDATA || '';
   const candidates = [
@@ -192,6 +223,13 @@ class EmbeddedMcpServer {
       callRpc,
       callBackend: callRpc,
     });
+    const muse = getOptionalMuseStudio();
+    if (muse && typeof muse.registerMcpTools === 'function') {
+      try {
+        const { z } = require('zod');
+        muse.registerMcpTools(server, z);
+      } catch {}
+    }
     server.__revToolsCatalog = tools;
     return server;
   }
@@ -346,6 +384,18 @@ class EmbeddedMcpServer {
             res.end(JSON.stringify({ ok: false, error: err?.message || String(err) }));
           }
           return;
+        }
+
+        // Optional Muse Studio Component (/muse UI + /api/muse/*)
+        if (pathname === '/muse' || pathname === '/muse/' || pathname.startsWith('/api/muse')) {
+          const muse = getOptionalMuseStudio();
+          if (!muse) {
+            res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: __museStudioError || 'Component "muse-studio" chưa được cài đặt hoặc đang tắt trong config/rev.config.json.' }));
+            return;
+          }
+          const handled = await muse.handleRequest(req, res, pathname, parsedUrl);
+          if (handled) return;
         }
 
         // YouTube Auto-Post Management Dashboard + REST API
