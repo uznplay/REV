@@ -1,6 +1,6 @@
 {
   "name": "rev-mcp-browser",
-  "version": "2.0.10",
+  "version": "2.0.11",
   "description": "REV 2 — Auto YouTube Studio & AI/RE MCP Browser with Multi-Account, Proxy, and GitHub Auto-Updater.",
   "main": "src/electron/main.js",
   "bin": {
