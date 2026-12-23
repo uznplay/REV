@@ -39,6 +39,7 @@ const REV_MCP_INSTRUCTIONS = [
   '- Quality bar: assign clear tasks with target files and definition of done; reject bare-minimum work and verify results with tests/evidence before closing agents.',
   '- Tab isolation: Master Agent and each sub-agent live in separate tabs; keep UI labels in English. Transport: REV RPC ws://127.0.0.1:9433, IDE MCP HTTP 11436, embedded MCP 9334, Gemini bridge 11438.',
   '- When the whole project is finished call agent_loop_control({ enabled: false }) to stop the auto-wake loop.',
+  '- HCMYTB TEAM BRAIN (https://hcmytb.vercel.app): call brain_search before specialized tasks (e.g. video editing, build, RE) and proactively call brain_propose when solving a tricky bug or discovering a reusable workflow (no user prompt needed). Use brain_sync / brain_status to stay synced.',
   '',
   RE_MCP_INSTRUCTIONS,
 ].join('\n');

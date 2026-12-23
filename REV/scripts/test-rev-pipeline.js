@@ -382,7 +382,7 @@ async function main() {
   // ================================================================ D. MCP SURFACES
   group('D. MCP GATEWAY SURFACES');
 
-  const EXPECTED = { all: 239, browser: 207, ide: 198 };
+  const EXPECTED = { all: 243, browser: 207, ide: 202 };
   const surfaceData = {};
 
   for (const surface of ['all', 'browser', 'ide']) {
@@ -418,7 +418,7 @@ async function main() {
     });
   }
 
-  await test('SURF-SPLIT', 'common=166, browserOnly=41, ideOnly=32, union=all', () => {
+  await test('SURF-SPLIT', 'common=166, browserOnly=41, ideOnly=36, union=all', () => {
     const all = surfaceData.all.names;
     const br = surfaceData.browser.names;
     const ide = surfaceData.ide.names;
@@ -427,7 +427,7 @@ async function main() {
     const ideOnly = [...ide].filter((n) => !br.has(n));
     eq(common.length, 166, 'common');
     eq(browserOnly.length, 41, 'browserOnly');
-    eq(ideOnly.length, 32, 'ideOnly');
+    eq(ideOnly.length, 36, 'ideOnly');
     const union = new Set([...br, ...ide]);
     eq(union.size, all.size, 'browser ∪ ide == all');
     for (const n of all) check(union.has(n), `tool ${n} in all but not in browser/ide`);
@@ -489,10 +489,10 @@ async function main() {
     sdkServer.__revChrome = srv.chromeBridge;
   });
 
-  await test('MEM-02', 'tools/list over MCP returns all 239 tools with schemas', async () => {
+  await test('MEM-02', 'tools/list over MCP returns all 243 tools with schemas', async () => {
     check(Boolean(sdkClient), 'client not connected');
     const res = await sdkClient.listTools();
-    eq(res.tools.length, 239, 'tools/list count');
+    eq(res.tools.length, 243, 'tools/list count');
     const byName = new Map(res.tools.map((t) => [t.name, t]));
     for (const n of ['agent_roles', 'goal_grade', 'peer_memory', 're_status', 'browser_navigate', 'unpack_themida']) {
       check(byName.has(n), `tools/list missing ${n}`);
@@ -580,17 +580,17 @@ async function main() {
     );
   });
 
-  await test('STD-02', 'stdio tools/list returns 239 tools', () => {
+  await test('STD-02', 'stdio tools/list returns 243 tools', () => {
     check(Boolean(stdioReport), 'stdio probe missing');
-    eq(stdioReport.toolNames.length, 239, 'stdio tools count');
+    eq(stdioReport.toolNames.length, 243, 'stdio tools count');
     for (const n of ['browser_navigate', 'read_file', 'agent_roles', 're_status', 'unpack_themida']) {
       check(stdioReport.toolNames.includes(n), `stdio tools/list missing ${n}`);
     }
   });
 
-  await test('STD-03', 'stdio stderr announces unified MCP ready with 239 tools', () => {
+  await test('STD-03', 'stdio stderr announces unified MCP ready with 243 tools', () => {
     check(Boolean(stdioReport), 'stdio probe missing');
-    includes(stdioReport.stderr, '[rev-mcp] unified MCP ready: 239 tools', 'ready banner');
+    includes(stdioReport.stderr, '[rev-mcp] unified MCP ready: 243 tools', 'ready banner');
     check(stdioReport.stderr.includes(WS_ROOT), 'workspace root in banner');
   });
 

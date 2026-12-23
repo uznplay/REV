@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { app, BrowserWindow, ipcMain, session, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, session, dialog, Tray, Menu, nativeImage } = require('electron');
 const { workspace } = require('../platform/workspace');
 const { TabManager, NEW_TAB_URL } = require('./tab-manager');
 const { ExtensionManager } = require('./extension-manager');
@@ -50,6 +50,42 @@ function buildCleanChromeUserAgent(defaultUa) {
 }
 
 let mainWindow = null;
+let tray = null;
+let isQuitting = false;
+
+function createTrayIcon() {
+  // 16x16 minimal PNG icon (purple/blue badge) so Tray always has a crisp icon even without external assets
+  const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAW0lEQVR4nGNgGAWjgP6A8f///0wMDAwM/xiQAKM4yABGGJgK/v//z0RW45iQ1TAwMBD3P8L9jD+y+Y9wP+OPbP4j3M/4I5v/CPcz/sjmP8L9jD+y+Y9wP+OPbP4j3M8AAAw2J8Q7rQ7RAAAAAElFTkSuQmCC';
+  return nativeImage.createFromDataURL(`data:image/png;base64,${pngBase64}`);
+}
+
+function restoreMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function ensureTray() {
+  if (tray && !tray.isDestroyed()) return tray;
+  tray = new Tray(createTrayIcon());
+  tray.setToolTip('REV 2 — AI & RE Browser (Đang chạy ngầm)');
+  const contextMenu = Menu.buildFromTemplate([
+    { label: 'Mở REV 2', click: () => restoreMainWindow() },
+    { type: 'separator' },
+    {
+      label: 'Thoát hoàn toàn',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+  tray.setContextMenu(contextMenu);
+  tray.on('click', () => restoreMainWindow());
+  tray.on('double-click', () => restoreMainWindow());
+  return tray;
+}
 let tabManager = null;
 let extensionManager = null;
 let userscriptManager = null;
@@ -367,6 +403,20 @@ async function createMainWindow() {
     tabManager.layoutActiveTab();
   });
 
+  mainWindow.on('minimize', (event) => {
+    event.preventDefault();
+    ensureTray();
+    mainWindow.hide();
+  });
+
+  mainWindow.on('close', (event) => {
+    if (!isQuitting) {
+      event.preventDefault();
+      ensureTray();
+      mainWindow.hide();
+    }
+  });
+
   omniRouteManager = new OmniRouteManager({
     rootDir: ROOT_DIR,
     userDataDir: USER_DATA_DIR,
@@ -433,6 +483,14 @@ async function createMainWindow() {
   await embeddedMcpServer.start().catch((err) => {
     safeLog('warn', '[REV Browser] Embedded MCP server failed to start:', err?.message || err);
   });
+
+  // Background auto-sync shared skills/rules from HCMYTB (https://hcmytb.vercel.app)
+  try {
+    const { syncBrainToLocal } = require('../brain-tools');
+    syncBrainToLocal({ ide: 'antigravity' }).catch(() => {});
+  } catch {
+    /* ignore */
+  }
 
   const bridgeScript = path.join(ROOT_DIR, 'src', 'gemini-extension-bridge.js');
   if (require('fs').existsSync(bridgeScript)) {
@@ -843,6 +901,11 @@ ipcMain.handle('youtube:clear-finished', () => (youtubeUploader ? youtubeUploade
 ipcMain.handle('youtube:clear-logs', () => (youtubeUploader ? youtubeUploader.clearLogs() : null));
 
 app.on('before-quit', () => {
+  isQuitting = true;
+  if (tray && !tray.isDestroyed()) {
+    tray.destroy();
+    tray = null;
+  }
   if (embeddedMcpServer) {
     embeddedMcpServer.stop().catch(() => {});
   }
@@ -860,7 +923,7 @@ app.whenReady().then(createMainWindow).catch((err) => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
+  if (isQuitting && process.platform !== 'darwin') {
     app.quit();
   }
 });

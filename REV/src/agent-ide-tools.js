@@ -1582,6 +1582,12 @@ function registerAgentIdeTools(server, options = {}) {
     READ_ONLY,
     DESTRUCTIVE,
   });
+
+  // ============================================================
+  // 6. HCMYTB TEAM BRAIN TOOLS (https://hcmytb.vercel.app)
+  // ============================================================
+  const { registerBrainTools } = require('./brain-tools');
+  registerBrainTools(server, registerTool, READ_ONLY, asJson);
 }
 
 module.exports = { registerAgentIdeTools };
