@@ -8,18 +8,24 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const syncScript = path.join(__dirname, 'team-brain-sync.mjs');
 const mcpUrl = (process.env.TEAM_BRAIN_URL || 'https://hcmytb.vercel.app').replace(/\/+$/, '') + '/api/mcp';
 
-// 1. Antigravity MCP (~/.gemini/antigravity/mcp_config.json)
-const mcpPath = path.join(os.homedir(), '.gemini', 'antigravity', 'mcp_config.json');
-let mcp = { mcpServers: {} };
-if (fs.existsSync(mcpPath)) {
-  try {
-    mcp = JSON.parse(fs.readFileSync(mcpPath, 'utf8'));
-  } catch {}
+// 1. Antigravity MCP (config, antigravity-ide, antigravity)
+const agyMcpPaths = [
+  path.join(os.homedir(), '.gemini', 'config', 'mcp_config.json'),
+  path.join(os.homedir(), '.gemini', 'antigravity-ide', 'mcp_config.json'),
+  path.join(os.homedir(), '.gemini', 'antigravity', 'mcp_config.json'),
+];
+for (const mcpPath of agyMcpPaths) {
+  let mcp = { mcpServers: {} };
+  if (fs.existsSync(mcpPath)) {
+    try {
+      mcp = JSON.parse(fs.readFileSync(mcpPath, 'utf8'));
+    } catch {}
+  }
+  mcp.mcpServers = mcp.mcpServers || {};
+  mcp.mcpServers['team-brain'] = { serverUrl: mcpUrl };
+  fs.mkdirSync(path.dirname(mcpPath), { recursive: true });
+  fs.writeFileSync(mcpPath, JSON.stringify(mcp, null, 2), 'utf8');
 }
-mcp.mcpServers = mcp.mcpServers || {};
-mcp.mcpServers['team-brain'] = { serverUrl: mcpUrl };
-fs.mkdirSync(path.dirname(mcpPath), { recursive: true });
-fs.writeFileSync(mcpPath, JSON.stringify(mcp, null, 2), 'utf8');
 
 // 2. Antigravity Lifecycle Hooks (~/.gemini/config/hooks.json)
 const hooksPath = path.join(os.homedir(), '.gemini', 'config', 'hooks.json');
