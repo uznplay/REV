@@ -1197,12 +1197,28 @@ async function setAppMode(mode) {
 }
 
 chooseAutoYoutube.addEventListener('click', () => setAppMode('youtube'));
+let museComponentInstalled = true;
 if (chooseMuseStudio) {
-  chooseMuseStudio.addEventListener('click', () => setAppMode('muse'));
+  chooseMuseStudio.addEventListener('click', async () => {
+    if (!museComponentInstalled) {
+      const cta = chooseMuseStudio.querySelector('.split-cta');
+      if (cta) { cta.disabled = true; cta.textContent = 'Đang tải Muse Studio…'; }
+      try {
+        await installComponentById('muse-studio');
+        museComponentInstalled = true;
+        if (cta) { cta.disabled = false; cta.innerHTML = 'Vào Muse Studio &rarr;'; }
+      } catch (err) {
+        if (cta) { cta.disabled = false; cta.innerHTML = '&#8595; Thử tải lại Muse Studio'; }
+        alert('Không tải được Muse Studio: ' + (err?.message || err));
+        return;
+      }
+    }
+    setAppMode('muse');
+  });
 }
 chooseRevBrowser.addEventListener('click', () => setAppMode('browser'));
 
-// Auto-hide Muse Studio launcher card if optional component is missing/disabled
+// Check if optional muse-studio component is installed; if not, turn launcher button into 1-click installer
 (async () => {
   try {
     if (!chooseMuseStudio) return;
@@ -1211,14 +1227,20 @@ chooseRevBrowser.addEventListener('click', () => setAppMode('browser'));
     const data = await res.json();
     const comp = (data.items || []).find((i) => i.id === 'muse-studio');
     if (!comp || !comp.installed) {
-      chooseMuseStudio.style.display = 'none';
-      revSplitLauncher.classList.add('two-cols');
+      museComponentInstalled = false;
+      const cta = chooseMuseStudio.querySelector('.split-cta');
+      if (cta) cta.innerHTML = '&#8595; Tải &amp; Cài Muse Studio (59 KB)';
     }
   } catch {
     // Keep launcher visible until MCP server responds.
   }
 })();
 btnModeSwitch.addEventListener('click', () => setAppMode('launcher'));
+document.getElementById('museModeMcpBtn')?.addEventListener('click', async () => {
+  ytMcpModal.classList.add('open');
+  await refreshYtMcpModal();
+  await refreshComponentsStatus();
+});
 document.getElementById('museModeSplitBtn')?.addEventListener('click', () => setAppMode('launcher'));
 document.getElementById('museModeToBrowserBtn')?.addEventListener('click', () => setAppMode('browser'));
 ytModeSplitBtn.addEventListener('click', () => setAppMode('launcher'));
@@ -1457,7 +1479,11 @@ async function refreshComponentsStatus() {
     if (!data?.ok) return data;
     if (ytCompPills && Array.isArray(data.items)) {
       ytCompPills.innerHTML = data.items
-        .map((c) => `<span class="yt-comp-pill ${c.installed ? 'installed' : ''}">${c.installed ? '&#10003;' : '&#9675;'} ${c.label}</span>`)
+        .map((c) =>
+          c.installed
+            ? `<span class="yt-comp-pill installed" title="${c.label} đã cài">&#10003; ${c.label}</span>`
+            : `<button type="button" class="yt-comp-pill clickable" data-comp-id="${c.id}" title="Bấm để tải riêng ${c.label}">&#8595; ${c.label}</button>`
+        )
         .join('');
     }
     if (ytInstallCompBtn) {
@@ -1466,7 +1492,7 @@ async function refreshComponentsStatus() {
         ytInstallCompBtn.textContent = 'Đã đủ Components';
       } else if (!data.installState?.active) {
         ytInstallCompBtn.disabled = false;
-        ytInstallCompBtn.innerHTML = `&#8595; Tải Components (${data.missingCount})`;
+        ytInstallCompBtn.innerHTML = `&#8595; Tải tất cả (${data.missingCount})`;
       }
     }
     return data;
@@ -1475,61 +1501,80 @@ async function refreshComponentsStatus() {
   }
 }
 
-if (ytInstallCompBtn) {
-  ytInstallCompBtn.addEventListener('click', async () => {
+async function installComponentById(targetId = 'all') {
+  if (ytInstallCompBtn) {
     ytInstallCompBtn.disabled = true;
     ytInstallCompBtn.textContent = 'Đang tải...';
-    if (ytCompProgressWrap) ytCompProgressWrap.style.display = 'flex';
-    if (ytCompProgressText) ytCompProgressText.textContent = 'Đang bắt đầu...';
-    if (ytCompProgressPct) ytCompProgressPct.textContent = '0%';
-    if (ytCompProgressFill) ytCompProgressFill.style.width = '0%';
+  }
+  if (ytCompProgressWrap) ytCompProgressWrap.style.display = 'flex';
+  if (ytCompProgressText) ytCompProgressText.textContent = targetId === 'all' ? 'Đang bắt đầu tải tất cả...' : `Đang bắt đầu tải ${targetId}...`;
+  if (ytCompProgressPct) ytCompProgressPct.textContent = '0%';
+  if (ytCompProgressFill) ytCompProgressFill.style.width = '0%';
 
-    try {
-      const startRes = await fetch('http://127.0.0.1:9334/api/components/install', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: 'all' }),
-      });
-      const startOut = await startRes.json();
-      if (!startRes.ok || !startOut.ok) throw new Error(startOut.error || 'Lỗi bắt đầu tải components');
-      if (startOut.nothingToInstall) {
-        if (ytCompProgressText) ytCompProgressText.textContent = startOut.message;
-        await refreshComponentsStatus();
-        return;
-      }
+  try {
+    const startRes = await fetch('http://127.0.0.1:9334/api/components/install', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: targetId }),
+    });
+    const startOut = await startRes.json();
+    if (!startRes.ok || !startOut.ok) throw new Error(startOut.error || 'Lỗi bắt đầu tải components');
+    if (startOut.nothingToInstall) {
+      if (ytCompProgressText) ytCompProgressText.textContent = startOut.message;
+      await refreshComponentsStatus();
+      return;
+    }
 
-      while (true) {
-        await new Promise((r) => setTimeout(r, 500));
-        const st = await refreshComponentsStatus();
-        const p = st?.installState;
-        if (!p) break;
-        if (p.phase === 'error') throw new Error(p.error || 'Lỗi tải component');
-        const pct = Number(p.percent || 0);
-        if (ytCompProgressFill) ytCompProgressFill.style.width = `${pct}%`;
-        if (ytCompProgressPct) ytCompProgressPct.textContent = `${pct}%`;
-        if (ytCompProgressText) {
-          if (p.phase === 'extracting') {
-            ytCompProgressText.textContent = `[${p.queueIndex}/${p.queueTotal}] Đang giải nén ${p.currentLabel}...`;
-          } else if (p.phase === 'done') {
-            ytCompProgressText.textContent = 'Đã tải & giải nén xong tất cả!';
-          } else {
-            ytCompProgressText.textContent = p.totalMB > 0
-              ? `[${p.queueIndex}/${p.queueTotal}] ${p.currentLabel}: ${p.downloadedMB}/${p.totalMB} MB (${p.speedMBps} MB/s)`
-              : `[${p.queueIndex}/${p.queueTotal}] Đang tải ${p.currentLabel}...`;
-          }
+    while (true) {
+      await new Promise((r) => setTimeout(r, 500));
+      const st = await refreshComponentsStatus();
+      const p = st?.installState;
+      if (!p) break;
+      if (p.phase === 'error') throw new Error(p.error || 'Lỗi tải component');
+      const pct = Number(p.percent || 0);
+      if (ytCompProgressFill) ytCompProgressFill.style.width = `${pct}%`;
+      if (ytCompProgressPct) ytCompProgressPct.textContent = `${pct}%`;
+      if (ytCompProgressText) {
+        if (p.phase === 'extracting') {
+          ytCompProgressText.textContent = `[${p.queueIndex}/${p.queueTotal}] Đang giải nén ${p.currentLabel}...`;
+        } else if (p.phase === 'done') {
+          ytCompProgressText.textContent = 'Đã tải & giải nén xong!';
+        } else {
+          ytCompProgressText.textContent = `[${p.queueIndex}/${p.queueTotal}] Đang tải ${p.currentLabel} (${p.downloadedMB}/${p.totalMB} MB · ${p.speedMBps} MB/s)`;
         }
-        if (p.phase === 'done' || (!p.active && p.phase !== 'idle')) break;
       }
-      setYtMcpFeedback('Đã cài đặt Components xong!');
+      if (!p.active) break;
+    }
+  } finally {
+    await refreshComponentsStatus();
+  }
+}
+
+if (ytCompPills) {
+  ytCompPills.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-comp-id]');
+    if (!btn) return;
+    const compId = btn.getAttribute('data-comp-id');
+    try {
+      await installComponentById(compId);
+      setYtMcpFeedback(`Đã cài xong ${compId}!`);
     } catch (err) {
       if (ytCompProgressText) ytCompProgressText.textContent = err.message;
       setYtMcpFeedback(err.message, true);
-    } finally {
-      await refreshComponentsStatus();
     }
   });
 }
 
+if (ytInstallCompBtn) {
+  ytInstallCompBtn.addEventListener('click', async () => {
+    try {
+      await installComponentById('all');
+    } catch (err) {
+      if (ytCompProgressText) ytCompProgressText.textContent = err.message;
+      setYtMcpFeedback(err.message, true);
+    }
+  });
+}
 setTimeout(refreshComponentsStatus, 1800);
 
 // Show 50/50 Split-Screen Launcher immediately on startup
