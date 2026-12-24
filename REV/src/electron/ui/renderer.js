@@ -1241,6 +1241,8 @@ document.getElementById('museModeMcpBtn')?.addEventListener('click', async () =>
   await refreshYtMcpModal();
   await refreshComponentsStatus();
 });
+document.getElementById('museModeTrayBtn')?.addEventListener('click', () => window.revBrowser.minimizeToTray());
+document.getElementById('ytModeTrayBtn')?.addEventListener('click', () => window.revBrowser.minimizeToTray());
 document.getElementById('museModeSplitBtn')?.addEventListener('click', () => setAppMode('launcher'));
 document.getElementById('museModeToBrowserBtn')?.addEventListener('click', () => setAppMode('browser'));
 ytModeSplitBtn.addEventListener('click', () => setAppMode('launcher'));

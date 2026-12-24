@@ -52,11 +52,32 @@ function buildCleanChromeUserAgent(defaultUa) {
 let mainWindow = null;
 let tray = null;
 let isQuitting = false;
+let trayBalloonShown = false;
 
 function createTrayIcon() {
-  // 16x16 minimal PNG icon (purple/blue badge) so Tray always has a crisp icon even without external assets
+  const iconPath = path.join(__dirname, 'ui', 'tray-icon.png');
+  if (fs.existsSync(iconPath)) {
+    const img = nativeImage.createFromPath(iconPath);
+    if (!img.isEmpty()) return img.resize({ width: 16, height: 16 });
+  }
   const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAW0lEQVR4nGNgGAWjgP6A8f///0wMDAwM/xiQAKM4yABGGJgK/v//z0RW45iQ1TAwMBD3P8L9jD+y+Y9wP+OPbP4j3M/4I5v/CPcz/sjmP8L9jD+y+Y9wP+OPbP4j3M8AAAw2J8Q7rQ7RAAAAAElFTkSuQmCC';
   return nativeImage.createFromDataURL(`data:image/png;base64,${pngBase64}`);
+}
+
+function minimizeToTray() {
+  const t = ensureTray();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.hide();
+  }
+  if (!trayBalloonShown && process.platform === 'win32' && typeof t.displayBalloon === 'function') {
+    trayBalloonShown = true;
+    try {
+      t.displayBalloon({
+        title: 'REV 2 đang chạy ngầm',
+        content: 'Nhấn vào biểu tượng REV 2 ở khay hệ thống (góc phải dưới) để mở lại.',
+      });
+    } catch { /* ignore */ }
+  }
 }
 
 function restoreMainWindow() {
@@ -403,17 +424,10 @@ async function createMainWindow() {
     tabManager.layoutActiveTab();
   });
 
-  mainWindow.on('minimize', (event) => {
-    event.preventDefault();
-    ensureTray();
-    mainWindow.hide();
-  });
-
   mainWindow.on('close', (event) => {
     if (!isQuitting) {
       event.preventDefault();
-      ensureTray();
-      mainWindow.hide();
+      minimizeToTray();
     }
   });
 
@@ -712,6 +726,10 @@ ipcMain.handle('ui:go-back', () => tabManager.goBack());
 ipcMain.handle('ui:go-forward', () => tabManager.goForward());
 ipcMain.handle('ui:reload', () => tabManager.reload());
 ipcMain.handle('ui:toggle-devtools', () => tabManager.toggleDevTools());
+ipcMain.handle('ui:minimize-to-tray', () => {
+  minimizeToTray();
+  return { ok: true };
+});
 ipcMain.handle('ui:set-toolbar-height', (_e, h) => {
   if (tabManager) tabManager.setToolbarHeight(Number(h) || 86);
   return { height: h };

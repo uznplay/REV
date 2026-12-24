@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('revBrowser', {
   goForward: () => ipcRenderer.invoke('ui:go-forward'),
   reload: () => ipcRenderer.invoke('ui:reload'),
   toggleDevTools: () => ipcRenderer.invoke('ui:toggle-devtools'),
+  minimizeToTray: () => ipcRenderer.invoke('ui:minimize-to-tray'),
   setToolbarHeight: (h) => ipcRenderer.invoke('ui:set-toolbar-height', h),
   setRightSidebarWidth: (w) => ipcRenderer.invoke('ui:set-right-sidebar-width', w),
   setTabsHidden: (hidden) => ipcRenderer.invoke('ui:set-tabs-hidden', hidden),
