@@ -20,7 +20,11 @@ function getOptionalMuseStudio() {
       return null;
     }
     const compDir = cfg?.dir
-      ? path.resolve(workspace.root, cfg.dir)
+      ? (path.isAbsolute(cfg.dir)
+          ? cfg.dir
+          : (workspace.appDir.includes('app.asar')
+              ? path.join(workspace.paths.componentsDir, path.basename(cfg.dir))
+              : path.resolve(workspace.root, cfg.dir)))
       : path.join(workspace.paths.componentsDir, 'muse-studio');
     const entry = path.join(compDir, 'index.js');
     if (!fs.existsSync(entry)) {

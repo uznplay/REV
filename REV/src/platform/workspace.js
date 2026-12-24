@@ -211,12 +211,14 @@ class Workspace {
 
     const appDir = detectAppDir(root, fileConfig);
     const packaged = appDir.includes('app.asar');
+    const persistentBase = path.join(os.homedir(), '.rev2');
     const configuredUserData = localConfig?.paths?.userDataDir || fileConfig?.paths?.userDataDir;
-    const defaultUserData =
-      packaged || !isWritableDir(appDir)
+    const defaultUserData = packaged
+      ? path.join(persistentBase, 'user-data')
+      : !isWritableDir(appDir)
         ? isWritableDir(root)
           ? path.join(root, 'user-data')
-          : path.join(os.homedir(), '.rev2', 'user-data')
+          : path.join(persistentBase, 'user-data')
         : path.join(appDir, 'user-data');
     const userDataDir = path.resolve(
       root,
@@ -230,7 +232,7 @@ class Workspace {
       process.env.REV_LOG_DIR ||
         localConfig?.paths?.logsDir ||
         fileConfig?.paths?.logsDir ||
-        (isWritableDir(root) ? path.join(root, 'logs') : path.join(userDataDir, 'logs'))
+        (packaged || !isWritableDir(root) ? path.join(userDataDir, 'logs') : path.join(root, 'logs'))
     );
 
     const legacyConfig = readJson(path.join(userDataDir, 'ide-mcp-config.json')) || {};
@@ -248,10 +250,15 @@ class Workspace {
 
     this.legacySecrets = { ...legacyConfig, ...legacySecrets };
     this.appDir = appDir;
+    const defaultComponentsDir = packaged
+      ? path.join(persistentBase, 'components')
+      : path.resolve(root, this.config.paths.componentsDir);
     this.paths = {
       root,
       configDir: path.join(root, 'config'),
-      componentsDir: path.resolve(root, process.env.REV_COMPONENTS_DIR || this.config.paths.componentsDir),
+      componentsDir: process.env.REV_COMPONENTS_DIR
+        ? path.resolve(root, process.env.REV_COMPONENTS_DIR)
+        : defaultComponentsDir,
       appDir,
       userDataDir,
       logsDir,

@@ -1236,9 +1236,15 @@ chooseRevBrowser.addEventListener('click', () => setAppMode('browser'));
 })();
 btnModeSwitch.addEventListener('click', () => setAppMode('launcher'));
 document.getElementById('museModeMcpBtn')?.addEventListener('click', async () => {
-  ytMcpModal.classList.add('open');
-  await refreshYtMcpModal();
-  await refreshComponentsStatus();
+  const willOpen = !ytMcpModal.classList.contains('open');
+  ytMcpModal.classList.toggle('open', willOpen);
+  if (willOpen) {
+    await window.revBrowser.setTabsHidden(true);
+    await refreshYtNgrokStatus();
+    await refreshComponentsStatus();
+  } else {
+    await window.revBrowser.setTabsHidden(false);
+  }
 });
 document.getElementById('museModeTrayBtn')?.addEventListener('click', () => window.revBrowser.minimizeToTray());
 document.getElementById('ytModeTrayBtn')?.addEventListener('click', () => window.revBrowser.minimizeToTray());
@@ -1318,7 +1324,7 @@ ytModeMcpBtn.addEventListener('click', async () => {
 
 async function closeYtMcpModal() {
   ytMcpModal.classList.remove('open');
-  if (currentAppMode === 'youtube') {
+  if (currentAppMode === 'youtube' || currentAppMode === 'muse') {
     await window.revBrowser.setTabsHidden(false);
   }
 }
