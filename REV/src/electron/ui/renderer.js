@@ -83,7 +83,6 @@ const ytModeDashBtn = document.getElementById('ytModeDashBtn');
 const ytModeAccountsBtn = document.getElementById('ytModeAccountsBtn');
 const ytModeStudioBtn = document.getElementById('ytModeStudioBtn');
 const ytModeSplitBtn = document.getElementById('ytModeSplitBtn');
-const ytModeToBrowserBtn = document.getElementById('ytModeToBrowserBtn');
 const ytModeMcpBtn = document.getElementById('ytModeMcpBtn');
 const ytMcpDot = document.getElementById('ytMcpDot');
 const ytMcpModal = document.getElementById('ytMcpModal');
@@ -1244,9 +1243,7 @@ document.getElementById('museModeMcpBtn')?.addEventListener('click', async () =>
 document.getElementById('museModeTrayBtn')?.addEventListener('click', () => window.revBrowser.minimizeToTray());
 document.getElementById('ytModeTrayBtn')?.addEventListener('click', () => window.revBrowser.minimizeToTray());
 document.getElementById('museModeSplitBtn')?.addEventListener('click', () => setAppMode('launcher'));
-document.getElementById('museModeToBrowserBtn')?.addEventListener('click', () => setAppMode('browser'));
 ytModeSplitBtn.addEventListener('click', () => setAppMode('launcher'));
-ytModeToBrowserBtn.addEventListener('click', () => setAppMode('browser'));
 ytModeDashBtn.addEventListener('click', async () => {
   ytModeDashBtn.classList.add('active');
   ytModeAccountsBtn.classList.remove('active');
