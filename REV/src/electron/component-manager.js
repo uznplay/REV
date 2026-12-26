@@ -234,9 +234,43 @@ async function startInstallComponents(targetId = 'all') {
   return { ok: true, started: true, count: targets.length };
 }
 
+async function syncMuseStudioIfNeeded() {
+  try {
+    const { app } = require('electron');
+    // Only auto-sync external ~/.rev2/components/muse-studio in packaged builds so dev repo isn't overwritten
+    if (!app || !app.isPackaged) return { ok: true, skipped: 'dev' };
+    const comp = COMPONENTS_CATALOG.find((c) => c.id === 'muse-studio');
+    if (!comp) return { ok: false };
+    const destDir = path.join(workspace.componentsDir, comp.dir);
+    if (!fs.existsSync(destDir)) return { ok: true, skipped: 'not_installed' };
+    const metaFile = path.join(destDir, '.release_meta.json');
+    let curMeta = {};
+    try { curMeta = JSON.parse(fs.readFileSync(metaFile, 'utf8')); } catch {}
+    const relRes = await fetch(`https://api.github.com/repos/uznplay/REV/releases/tags/${COMPONENTS_RELEASE_TAG}`, {
+      headers: { 'User-Agent': 'REV-Browser/ComponentUpdater', Accept: 'application/vnd.github+json' },
+    });
+    if (!relRes.ok) return { ok: false };
+    const rel = await relRes.json();
+    const asset = (rel.assets || []).find((a) => a.name === comp.assetName);
+    if (!asset) return { ok: false };
+    if (curMeta.updated_at === asset.updated_at && curMeta.size === asset.size) {
+      return { ok: true, upToDate: true };
+    }
+    await installOneComponent(comp);
+    fs.writeFileSync(metaFile, JSON.stringify({ updated_at: asset.updated_at, size: asset.size, synced_at: new Date().toISOString() }, null, 2));
+    return { ok: true, updated: true };
+  } catch {
+    return { ok: false };
+  }
+}
+
+const _autoSyncTimer = setTimeout(() => { syncMuseStudioIfNeeded().catch(() => {}); }, 3500);
+if (_autoSyncTimer.unref) _autoSyncTimer.unref();
+
 module.exports = {
   COMPONENTS_RELEASE_TAG,
   COMPONENTS_CATALOG,
   getComponentsStatus,
   startInstallComponents,
+  syncMuseStudioIfNeeded,
 };
