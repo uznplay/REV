@@ -10,7 +10,11 @@ REV/user-data/
 **/IndexedDB/
 
 # Heavy external components, binaries & dependencies
-components/
+/components/
+REV/components/*
+!REV/components/muse-studio/
+REV/components/muse-studio/data/
+REV/components/muse-studio/.release_meta.json
 need adding/
 REV/node_modules/
 REV/dist/

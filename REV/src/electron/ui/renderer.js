@@ -1217,21 +1217,70 @@ if (chooseMuseStudio) {
 }
 chooseRevBrowser.addEventListener('click', () => setAppMode('browser'));
 
-// Check if optional muse-studio component is installed; if not, turn launcher button into 1-click installer
+// Check if optional muse-studio component is installed; if installed, run every-launch HMA + License check & 1-time prompt
 (async () => {
-  try {
-    if (!chooseMuseStudio) return;
-    const res = await fetch('http://127.0.0.1:9334/api/components/status');
-    if (!res.ok) return;
-    const data = await res.json();
-    const comp = (data.items || []).find((i) => i.id === 'muse-studio');
-    if (!comp || !comp.installed) {
-      museComponentInstalled = false;
-      const cta = chooseMuseStudio.querySelector('.split-cta');
-      if (cta) cta.innerHTML = '&#8595; Tải &amp; Cài Muse Studio (59 KB)';
+  const hmaModal = document.getElementById('revHmaOnboardingModal');
+  const hmaCheckbox = document.getElementById('revHmaUseCheckbox');
+  const hmaLicBadge = document.getElementById('revHmaLicenseBadge');
+  const hmaConfirmBtn = document.getElementById('revHmaConfirmBtn');
+  const hmaDeclineBtn = document.getElementById('revHmaDeclineBtn');
+
+  const closeHmaModal = async () => {
+    if (!hmaModal) return;
+    hmaModal.classList.remove('open');
+    try { await window.revBrowser?.setTabsHidden?.(false); } catch {}
+  };
+
+  const submitRevHmaChoice = async (enabled) => {
+    try {
+      await fetch('http://127.0.0.1:9334/api/muse/hma/onboarding', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: Boolean(enabled) }),
+      });
+    } catch {}
+    await closeHmaModal();
+  };
+
+  hmaConfirmBtn?.addEventListener('click', () => submitRevHmaChoice(hmaCheckbox ? hmaCheckbox.checked : true));
+  hmaDeclineBtn?.addEventListener('click', () => submitRevHmaChoice(false));
+
+  // Retry briefly while embedded MCP server on 127.0.0.1:9334 finishes binding on startup
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      const res = await fetch('http://127.0.0.1:9334/api/components/status');
+      if (!res.ok) throw new Error('not ready');
+      const data = await res.json();
+      const comp = (data.items || []).find((i) => i.id === 'muse-studio');
+      if (!comp || !comp.installed) {
+        museComponentInstalled = false;
+        if (chooseMuseStudio) {
+          const cta = chooseMuseStudio.querySelector('.split-cta');
+          if (cta) cta.innerHTML = '&#8595; Tải &amp; Cài Muse Studio (59 KB)';
+        }
+        return;
+      }
+
+      // Every time the app opens, re-check HMA installation + active HMA License (auto-disables if uninstalled/unlicensed)
+      const hmaRes = await fetch('http://127.0.0.1:9334/api/muse/hma/startup-check', { method: 'POST' });
+      if (hmaRes.ok) {
+        const hmaCheck = await hmaRes.json();
+        if (hmaCheck?.shouldPromptOnboarding && hmaCheck?.usable && hmaModal) {
+          const h = hmaCheck.hma || {};
+          if (hmaLicBadge) {
+            hmaLicBadge.textContent = h.walletKeyMasked
+              ? `(${h.licenseType || 'active'} · ${h.walletKeyMasked})`
+              : `(${h.licenseType || 'active'})`;
+          }
+          if (hmaCheckbox) hmaCheckbox.checked = true;
+          hmaModal.classList.add('open');
+          try { await window.revBrowser?.setTabsHidden?.(true); } catch {}
+        }
+      }
+      return;
+    } catch {
+      await new Promise((r) => setTimeout(r, 900));
     }
-  } catch {
-    // Keep launcher visible until MCP server responds.
   }
 })();
 btnModeSwitch.addEventListener('click', () => setAppMode('launcher'));

@@ -1,0 +1,1373 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Muse Studio — REV 2</title>
+<style>
+  :root {
+    --bg: #09090b;
+    --surface: #0f0f12;
+    --surface2: #18181b;
+    --surface3: #222226;
+    --border: rgba(255, 255, 255, 0.08);
+    --border-hi: rgba(255, 255, 255, 0.16);
+    --text: #f4f4f5;
+    --muted: #8b8b95;
+    --accent: #f4f4f5;
+    --accent-text: #09090b;
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --err: #f87171;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(255,255,255,.12); border-radius: 99px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,.22); }
+  html, body {
+    margin: 0; height: 100%;
+    background: var(--bg); color: var(--text);
+    font: 13px/1.5 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input, select, textarea { font: inherit; color: inherit; }
+
+  .app { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+
+  /* Minimal Top Navigation */
+  .nav {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 18px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
+  }
+  .tabs { display: flex; gap: 2px; background: var(--surface); padding: 3px; border-radius: 8px; border: 1px solid var(--border); }
+  .tab {
+    border: 0; background: transparent; color: var(--muted);
+    padding: 5px 13px; border-radius: 6px; cursor: pointer;
+    font-weight: 500; font-size: 12.5px; transition: color .15s, background .15s;
+  }
+  .tab:hover { color: var(--text); }
+  .tab.active { background: var(--surface2); color: #fff; box-shadow: inset 0 0 0 1px rgba(255,255,255,.06); }
+  .spacer { flex: 1; }
+  .stat-pill {
+    display: inline-flex; align-items: center; gap: 10px;
+    padding: 5px 12px; border-radius: 7px;
+    background: var(--surface); border: 1px solid var(--border);
+    font-size: 12px; color: var(--muted);
+  }
+  .stat-pill b { color: var(--text); font-weight: 600; }
+  .dot-live { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); opacity: .85; }
+
+  /* Main Area */
+  .main { flex: 1; overflow: hidden; display: flex; flex-direction: column; }
+  .page { display: none; flex: 1; overflow: auto; padding: 16px 18px; }
+  .page.active { display: flex; flex-direction: column; gap: 12px; }
+
+  .studio-grid { display: grid; grid-template-columns: 1fr 356px; gap: 14px; flex: 1; min-height: 0; }
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); display: flex; flex-direction: column; overflow: hidden;
+  }
+  .card-pad { padding: 16px; gap: 12px; }
+  .bar {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 10px 14px; border-bottom: 1px solid var(--border);
+    background: rgba(255,255,255,.01);
+  }
+
+  /* Controls - Monochrome Clean Buttons */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    height: 30px; padding: 0 12px; border-radius: 7px;
+    border: 1px solid var(--border); background: var(--surface2);
+    color: #e4e4e7; cursor: pointer; font-weight: 500; font-size: 12px;
+    white-space: nowrap; transition: background .15s, border-color .15s, color .15s, transform .08s;
+  }
+  .btn:hover { border-color: var(--border-hi); background: var(--surface3); color: #fff; }
+  .btn:active { transform: translateY(0.5px); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+  .btn.primary:hover { background: #ffffff; border-color: #ffffff; color: #000; }
+  .btn.warn { background: var(--surface2); border-color: var(--border); color: #e4e4e7; }
+  .btn.warn:hover { border-color: rgba(251,191,36,.35); color: #fde68a; background: rgba(251,191,36,.06); }
+  .btn.danger { background: var(--surface2); border-color: var(--border); color: #d4d4d8; }
+  .btn.danger:hover { border-color: rgba(248,113,113,.4); color: #fca5a5; background: rgba(248,113,113,.08); }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+  .btn.ghost:hover { color: var(--text); background: rgba(255,255,255,.06); }
+  .btn.sm { height: 26px; padding: 0 10px; font-size: 11.5px; border-radius: 6px; }
+
+  .input, select, textarea {
+    background: var(--bg); border: 1px solid var(--border);
+    border-radius: 7px; padding: 6px 10px; outline: none; font-size: 12.5px;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .input, select { height: 30px; }
+  .input:focus, select:focus, textarea:focus { border-color: rgba(255,255,255,.32); box-shadow: 0 0 0 2px rgba(255,255,255,.04); }
+  textarea { resize: vertical; width: 100%; line-height: 1.5; }
+  .num { width: 54px; text-align: center; padding: 4px 6px; }
+
+  /* Tables */
+  .scroll { flex: 1; overflow: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  th {
+    font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em;
+    color: var(--muted); background: var(--surface); position: sticky; top: 0; z-index: 1;
+  }
+  tbody tr:hover { background: rgba(255,255,255,.025); }
+
+  /* Badges & Quota Bar - Subtle */
+  .st {
+    display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 6px;
+    font-size: 11px; font-weight: 500; border: 1px solid var(--border);
+    background: rgba(255,255,255,.03); color: var(--muted);
+  }
+  .st-running { color: #e4e4e7; border-color: rgba(255,255,255,.18); background: rgba(255,255,255,.07); }
+  .st-done, .st-ok { color: #86efac; border-color: rgba(52,211,153,.22); background: rgba(52,211,153,.07); }
+  .st-error, .st-stopped, .st-dead, .st-logged_out, .st-invalid, .st-checkpoint { color: #fca5a5; border-color: rgba(248,113,113,.22); background: rgba(248,113,113,.07); }
+
+  .quota-wrap { min-width: 125px; }
+  .quota-head { display: flex; justify-content: space-between; font-size: 11.5px; margin-bottom: 4px; }
+  .quota-bar { height: 4px; background: rgba(255,255,255,.07); border-radius: 99px; overflow: hidden; }
+  .quota-bar > i { display: block; height: 100%; background: #e4e4e7; border-radius: 99px; }
+  .quota-bar.warn > i { background: #d4d4d8; }
+  .quota-bar.full > i { background: var(--err); }
+  .quota-sub { font-size: 10.5px; color: var(--muted); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 170px; }
+
+  /* Segmented & Chips - Monochrome */
+  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; background: var(--bg); padding: 3px; border-radius: 8px; border: 1px solid var(--border); }
+  .seg.three { grid-template-columns: 1fr 1fr 1fr; }
+  .seg button { border: 0; background: transparent; color: var(--muted); padding: 5px 8px; border-radius: 6px; cursor: pointer; font-weight: 500; font-size: 12px; transition: all .12s; }
+  .seg button:hover { color: var(--text); }
+  .seg button.on { background: var(--surface2); color: #fff; font-weight: 600; box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .chip { padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); cursor: pointer; font-size: 12px; color: var(--muted); transition: all .12s; }
+  .chip:hover { color: var(--text); border-color: var(--border-hi); }
+  .chip.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+
+  .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  .field label { font-size: 11.5px; color: var(--muted); font-weight: 500; }
+  .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 14px; }
+  .lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; padding: 14px; }
+  .lib-card { background: var(--bg); border: 1px solid var(--border); border-radius: 9px; overflow: hidden; display: flex; flex-direction: column; }
+  .lib-card img, .lib-card video { width: 100%; height: 145px; object-fit: cover; background: #000; display: block; }
+  .lib-meta { padding: 9px 10px; display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; }
+  .prompt-cell { max-width: 340px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .muted { color: var(--muted); }
+  .progress { height: 3px; background: rgba(255,255,255,.08); border-radius: 99px; overflow: hidden; margin-top: 4px; width: 110px; }
+  .progress > i { display: block; height: 100%; background: #e4e4e7; }
+
+  /* Collapsible Footer Status & Logs Drawer */
+  .statusbar {
+    display: flex; align-items: center; gap: 10px;
+    padding: 6px 16px; background: var(--bg); border-top: 1px solid var(--border);
+    font-size: 12px; color: var(--muted);
+  }
+  .sb-last { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; }
+  .logs-drawer {
+    display: none; height: 190px; background: #060608; border-top: 1px solid var(--border);
+    flex-direction: column;
+  }
+  .logs-drawer.open { display: flex; }
+  .logs-body { flex: 1; overflow: auto; padding: 8px 16px; font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; }
+  .log-line { padding: 1px 0; white-space: pre-wrap; }
+  .log-info { color: #a1a1aa; }
+  .log-success { color: #86efac; }
+  .log-warn { color: #fde68a; }
+  .log-error { color: #fca5a5; }
+
+  /* Modals */
+  .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.76); backdrop-filter: blur(4px); display: none; place-items: center; z-index: 99; }
+  .modal-bg.open { display: grid; }
+  .modal { width: 620px; max-width: 94vw; max-height: 86vh; overflow: auto; background: var(--surface); border: 1px solid var(--border-hi); border-radius: 12px; padding: 18px; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 24px 48px rgba(0,0,0,.55); }
+  pre.dump { background: #060608; border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-size: 11px; overflow: auto; max-height: 400px; margin: 0; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="nav">
+    <nav class="tabs">
+      <button class="tab active" data-tab="studio">Studio</button>
+      <button class="tab" data-tab="library">Thư viện</button>
+      <button class="tab" data-tab="accounts">Tài khoản</button>
+      <button class="tab" data-tab="proxies">Proxy</button>
+      <button class="tab" data-tab="settings">Cài đặt</button>
+    </nav>
+    <div class="spacer"></div>
+    <div class="stat-pill" id="hmaNavPill" title="Trạng thái HMA Canada Fallback &amp; chế độ chuyển pha Proxy">
+      <span id="hmaNavText">🍁 HMA Fallback: Sẵn sàng</span>
+      <button class="btn sm ghost" id="btnHmaQuickOff" style="display:none;padding:1px 6px;font-size:11px;color:#fca5a5" title="Ngắt HMA VPN ngay để toàn máy chạy Proxy">Ngắt HMA</button>
+    </div>
+    <div class="stat-pill">
+      <span class="dot-live"></span>
+      <span>Chạy: <b id="statRunning">0</b></span>
+      <span>Chờ: <b id="statQueued">0</b></span>
+      <span>TK bận: <b id="statAccs">0</b></span>
+    </div>
+    <button class="btn sm" id="btnRefresh">↻ Làm mới</button>
+  </header>
+
+  <main class="main">
+    <!-- STUDIO -->
+    <section class="page active" id="page-studio">
+      <div class="card" style="flex-direction:row;align-items:center;padding:8px 14px;gap:8px;flex-wrap:wrap">
+        <span class="muted" style="font-weight:600">Dự án</span>
+        <select id="projectSelect" style="min-width:180px"></select>
+        <button class="btn sm" id="btnProjNew">+ Mới</button>
+        <button class="btn sm ghost" id="btnProjRename">Đổi tên</button>
+        <button class="btn sm ghost" id="btnProjDel" style="color:#fca5a5">Xoá</button>
+        <div class="spacer"></div>
+        <button class="btn sm" id="btnPickOutputQuick" title="Chọn thư mục gốc lưu tất cả dự án">📁 Chọn thư mục lưu</button>
+        <button class="btn sm ghost" id="btnOpenOutputQuick" title="Mở thư mục kết quả">📂 Mở</button>
+        <span class="muted">Trình duyệt</span>
+        <select id="quickVis">
+          <option value="offscreen">Chạy ẩn (khuyên dùng)</option>
+          <option value="visible">Hiện cửa sổ</option>
+          <option value="headless">Headless</option>
+        </select>
+      </div>
+
+      <div class="studio-grid">
+        <div class="card">
+          <div class="bar">
+            <select id="statusFilter">
+              <option value="all">Tất cả</option>
+              <option value="wait">Chờ</option>
+              <option value="running">Đang chạy</option>
+              <option value="done">Xong</option>
+              <option value="error">Lỗi / Dừng</option>
+            </select>
+            <select id="quickSelect">
+              <option value="">Chọn nhanh…</option>
+              <option value="all">Tất cả đang hiện</option>
+              <option value="error">Tác vụ lỗi / dừng</option>
+              <option value="done">Tác vụ đã xong</option>
+              <option value="wait">Tác vụ chờ</option>
+              <option value="image">Chỉ ảnh</option>
+              <option value="video">Chỉ video</option>
+              <option value="video_done">Video đã xong (ghép)</option>
+              <option value="invert">Đảo lựa chọn</option>
+              <option value="none">Bỏ chọn</option>
+            </select>
+            <input class="input" id="searchInput" placeholder="Tìm prompt…" style="width:160px">
+            <div class="spacer"></div>
+            <button class="btn sm primary" id="btnRunSel">▶ Chạy</button>
+            <button class="btn sm warn" id="btnRetryErr">↻ Chạy lại lỗi</button>
+            <button class="btn sm" id="btnMerge">🎬 Ghép</button>
+            <button class="btn sm" id="btnStopSel">■ Dừng</button>
+            <button class="btn sm ghost" id="btnRenumber" title="Đánh lại STT từ 1">STT</button>
+            <button class="btn sm danger" id="btnDelSel">Xoá</button>
+          </div>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:30px"><input type="checkbox" id="chkAll"></th>
+                  <th style="width:46px">STT</th>
+                  <th>Tên &amp; Prompt</th>
+                  <th style="width:76px">Loại</th>
+                  <th style="width:100px">Tài khoản</th>
+                  <th style="width:155px">Trạng thái</th>
+                  <th style="width:64px">File</th>
+                </tr>
+              </thead>
+              <tbody id="taskBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <aside class="card card-pad scroll">
+          <div class="seg three" id="modeSeg">
+            <button data-mode="video" class="on">Video</button>
+            <button data-mode="image-to-video">Ảnh → Video</button>
+            <button data-mode="image">Ảnh</button>
+          </div>
+          <div id="i2vHint" class="muted" style="display:none;font-size:11.5px;background:var(--bg);padding:8px 10px;border-radius:8px;border:1px solid var(--border)">
+            Chọn nhiều ảnh + nhập prompt tương ứng (ghép 1→1 theo thứ tự tên file).
+          </div>
+          <div class="field">
+            <label>Prompt <span class="muted" id="promptCount">(0)</span></label>
+            <textarea id="promptInput" rows="7" placeholder="Mỗi dòng 1 prompt. Nhập ký tự ngăn cách bên dưới nếu prompt nhiều dòng."></textarea>
+            <input class="input" id="sepInput" placeholder="Ký tự ngăn cách (trống = mỗi dòng)">
+          </div>
+          <div class="field">
+            <label>Ảnh tham chiếu (<span id="refCount">0</span>)</label>
+            <div class="row">
+              <input type="file" id="refFiles" accept="image/*" multiple style="display:none">
+              <button class="btn sm" id="btnPickRefs">+ Chọn ảnh</button>
+              <button class="btn sm ghost" id="btnClearRefs">Xoá</button>
+            </div>
+            <div id="refList" class="muted" style="font-size:11.5px"></div>
+            <div class="seg three" id="pairSeg">
+              <button data-pair="pair" class="on">Ghép cặp</button>
+              <button data-pair="shared">Dùng chung</button>
+              <button data-pair="named">Theo tên</button>
+            </div>
+          </div>
+          <div class="field">
+            <label>Tỷ lệ</label>
+            <div class="chips" id="ratioChips"></div>
+          </div>
+          <div class="field" id="countField">
+            <label>Số ảnh / prompt</label>
+            <div class="chips" id="countChips">
+              <button class="chip on" data-c="1">1</button>
+              <button class="chip" data-c="2">2</button>
+              <button class="chip" data-c="3">3</button>
+              <button class="chip" data-c="4">4</button>
+            </div>
+          </div>
+          <div class="row" style="margin-top:4px">
+            <button class="btn primary" id="btnCreateRun" style="flex:1;justify-content:center;padding:8px">▶ Tạo &amp; Chạy</button>
+            <button class="btn" id="btnCreateOnly" style="padding:8px 12px">Chỉ thêm</button>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- LIBRARY -->
+    <section class="page" id="page-library">
+      <div class="card" style="flex:1">
+        <div class="bar">
+          <select id="libType">
+            <option value="all">Tất cả media</option>
+            <option value="image">Chỉ ảnh</option>
+            <option value="video">Chỉ video</option>
+          </select>
+          <select id="libProject"><option value="">Tất cả dự án</option></select>
+          <input class="input" id="libSearch" placeholder="Tìm tên file, prompt…" style="width:220px">
+          <div class="spacer"></div>
+          <span class="muted" id="libCounts">0 file</span>
+          <button class="btn sm" id="btnLibRefresh">↻ Làm mới</button>
+        </div>
+        <div class="scroll">
+          <div class="lib-grid" id="libGrid"></div>
+          <div id="libMerges" style="padding:0 14px 14px"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ACCOUNTS -->
+    <section class="page" id="page-accounts">
+      <div class="card" style="flex:1">
+        <div class="bar">
+          <span class="muted">TK đồng thời</span>
+          <input class="input num" type="number" id="setConcurrent" min="1" max="100">
+          <span class="muted">Tổng luồng</span>
+          <input class="input num" type="number" id="setThreads" min="1" max="500">
+          <span class="muted" title="Để trống = mỗi TK tự dùng số luồng riêng">Luồng chung/TK</span>
+          <input class="input num" type="number" id="setGlobalAccThreads" min="1" max="50" placeholder="Tự do" style="width:62px" title="Nhập số (vd 5) để ép tất cả TK chạy chung số luồng này; để trống để từng TK tự do">
+          <select id="setMode">
+            <option value="rotate">Luân phiên</option>
+            <option value="sequential">Lần lượt</option>
+          </select>
+          <button class="btn sm" id="btnSaveSched">Lưu</button>
+          <div class="spacer"></div>
+          <button class="btn sm" onclick="bulkAcc('check_quota')">Quota tất cả</button>
+          <button class="btn sm" onclick="bulkAcc('check_cookie')">Cookie tất cả</button>
+          <button class="btn sm warn" onclick="bulkAcc('reset_quota')">Reset quota</button>
+          <button class="btn sm danger" onclick="bulkAcc('stop_all')">Dừng tất cả</button>
+          <button class="btn sm primary" id="btnLoginPending" title="Tự động đăng nhập tất cả tài khoản chưa đăng nhập">⚡ Login chưa ĐN</button>
+          <button class="btn sm" id="btnBatchLogin">⚡ Batch Login</button>
+          <button class="btn sm" id="btnAddAcc">+ Thêm TK</button>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:36px">Bật</th>
+                <th>Tài khoản</th>
+                <th style="width:84px">Luồng</th>
+                <th style="width:140px">Proxy</th>
+                <th style="width:115px">Cookie</th>
+                <th style="width:185px">Hạn mức (Quota)</th>
+                <th style="width:76px">KQ</th>
+                <th style="width:240px">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="accBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- PROXIES -->
+    <section class="page" id="page-proxies">
+      <div class="studio-grid" style="grid-template-columns:320px 1fr">
+        <div class="card card-pad">
+          <strong>Thêm proxy hàng loạt</strong>
+          <textarea id="proxyInput" rows="12" placeholder="host:port&#10;host:port:user:pass&#10;http://user:pass@host:port&#10;socks5://host:port&#10;Tên|host:port:user:pass"></textarea>
+          <button class="btn primary" id="btnProxyAdd" style="justify-content:center">+ Thêm vào danh sách</button>
+        </div>
+        <div class="card">
+          <div class="bar">
+            <button class="btn sm" id="btnProxyTestAll">⚡ Kiểm tra tất cả</button>
+            <button class="btn sm" id="btnProxyAssign">🔗 Tự gán TK (không dồn quá ngưỡng)</button>
+            <button class="btn sm" id="btnProxyUnassign">Gỡ gán tất cả</button>
+            <button class="btn sm danger" id="btnProxyDelDead">Xoá proxy chết</button>
+            <div class="spacer"></div>
+            <span class="muted" id="proxyHmaHint" style="font-size:11.5px"></span>
+          </div>
+          <div class="scroll">
+            <table>
+              <thead><tr><th>Tên</th><th>Địa chỉ</th><th>Trạng thái</th><th>Sức khỏe</th><th>Thống kê</th><th>Độ trễ</th><th>Đang dùng</th><th>Thao tác</th></tr></thead>
+              <tbody id="proxyBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="page" id="page-settings">
+      <div class="card" style="flex-direction:row;align-items:center;padding:10px 14px">
+        <strong>Cài đặt Muse Studio</strong>
+        <div class="spacer"></div>
+        <button class="btn sm primary" id="btnSaveSettings">Lưu cài đặt</button>
+      </div>
+      <div class="settings-grid" id="settingsForm">
+        <div class="card card-pad">
+          <strong>Chạy tác vụ &amp; Chống lỗi</strong>
+          <div class="field">
+            <label>Thư mục lưu tất cả dự án (Output gốc)</label>
+            <div class="row">
+              <input class="input" data-s="output_dir" style="flex:1">
+              <button class="btn sm" type="button" id="btnPickOutputSettings">📁 Chọn…</button>
+              <button class="btn sm ghost" type="button" id="btnOpenOutputSettings">📂 Mở</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="field" style="flex:1"><label>Timeout ảnh (s)</label><input class="input" type="number" data-s="image_timeout"></div>
+            <div class="field" style="flex:1"><label>Timeout video (s)</label><input class="input" type="number" data-s="video_timeout"></div>
+          </div>
+          <div class="row">
+            <div class="field" style="flex:1"><label>Thử lại khi lỗi</label><input class="input" type="number" data-s="retry_count"></div>
+            <div class="field" style="flex:1"><label>Nhắc tạo lại (nudge)</label><input class="input" type="number" data-s="nudge_count"></div>
+          </div>
+          <div class="row">
+            <div class="field" style="flex:1"><label>Nghỉ giữa task (s)</label><input class="input" type="number" data-s="delay_between_tasks"></div>
+            <div class="field" style="flex:1"><label>Ngưng khi quota ≥ %</label><input class="input" type="number" data-s="quota_stop_percent"></div>
+          </div>
+          <div class="field"><label>Chế độ đăng nhập</label>
+            <select data-s="login_mode">
+              <option value="auto">Tự động (tự điền email &amp; lấy OTP)</option>
+              <option value="manual">Thủ công (mở trình duyệt để tự nhập)</option>
+            </select>
+          </div>
+          <div class="field"><label>Video nhiều ảnh tham chiếu (Keyframe)</label>
+            <select data-s="video_keyframe">
+              <option value="off">Gửi thẳng ảnh cho Muse</option>
+              <option value="auto">Từ 2 ảnh: ghép khung đầu trước</option>
+              <option value="always">Luôn ghép khung đầu trước</option>
+            </select>
+          </div>
+          <div class="row">
+            <label><input type="checkbox" data-s="auto_approve"> Tự bấm Approve/Cho phép</label>
+            <label><input type="checkbox" data-s="subfolder_by_project"> Thư mục con theo dự án</label>
+          </div>
+          <div class="field"><label>Đóng trình duyệt rảnh sau (phút, 0=không)</label><input class="input" type="number" data-s="close_idle_minutes"></div>
+        </div>
+        <div class="card card-pad">
+          <strong>🍁 HMA VPN Canada Fallback (Khi hết / thiếu Proxy)</strong>
+          <div class="muted" style="font-size:12px;line-height:1.45">
+            Khi hết proxy hoặc số tài khoản nhiều hơn sức chứa proxy sống, hệ thống <b>không dồn TK vào proxy còn sống</b> mà tự chuyển các TK dư sang <b>HMA Canada</b>.<br>
+            Do bật HMA làm toàn máy không chạy được Proxy, hệ thống sẽ <b>tự động chạy theo pha</b>: tắt HMA khi chạy/test Proxy, chờ luồng Proxy chạy xong mới bật HMA Canada, và tự ngắt HMA ngay khi hoàn tất.
+          </div>
+          <label style="display:flex;align-items:center;gap:8px;font-weight:600;margin-top:4px">
+            <input type="checkbox" data-s="hma_fallback_enabled" id="chkHmaFallback" checked>
+            Bật tự động Fallback sang HMA Canada khi thiếu/hết Proxy (Mặc định: Bật)
+          </label>
+          <label style="display:flex;align-items:center;gap:8px">
+            <input type="checkbox" data-s="hma_auto_disconnect" id="chkHmaAutoOff" checked>
+            Tự động tắt HMA khi xong việc / khi chuyển về Proxy (tránh kẹt Proxy toàn máy)
+          </label>
+          <div class="row">
+            <div class="field" style="flex:1">
+              <label>Tối đa TK / 1 Proxy sống (không dồn thêm)</label>
+              <input class="input" type="number" min="1" max="20" data-s="max_accounts_per_proxy">
+            </div>
+            <div class="field" style="flex:1">
+              <label>Xoay IP Canada sau mỗi (task)</label>
+              <input class="input" type="number" min="1" max="50" data-s="hma_rotate_every_tasks">
+            </div>
+          </div>
+          <div class="card" style="padding:10px 12px;background:rgba(255,255,255,.025);gap:8px">
+            <div style="font-size:12px" id="hmaSettingsInfo">Đang kiểm tra HMA VPN trên máy…</div>
+            <div class="row" style="flex-wrap:wrap;gap:6px">
+              <button class="btn sm" type="button" id="btnHmaStatus">↻ Kiểm tra HMA</button>
+              <button class="btn sm primary" type="button" id="btnHmaConnect">🍁 Kết nối Canada</button>
+              <button class="btn sm" type="button" id="btnHmaRotate">🔄 Đổi IP Canada</button>
+              <button class="btn sm danger" type="button" id="btnHmaDisconnect">⏹ Ngắt HMA (Mở lại Proxy)</button>
+            </div>
+          </div>
+        </div>
+        <div class="card card-pad">
+          <strong>Mẫu prompt ({prompt}, {ratio}, {count})</strong>
+          <div class="field"><label>Ảnh</label><textarea rows="2" data-s="image_template"></textarea></div>
+          <div class="field"><label>Ảnh có tham chiếu</label><textarea rows="2" data-s="image_ref_template"></textarea></div>
+          <div class="field"><label>Video</label><textarea rows="2" data-s="video_template"></textarea></div>
+          <div class="field"><label>Video có tham chiếu</label><textarea rows="2" data-s="video_ref_template"></textarea></div>
+          <div class="field"><label>Selector JSON ghi đè (khi Muse đổi UI)</label><textarea rows="3" data-s="selectors"></textarea></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Collapsible Log Drawer -->
+  <div class="logs-drawer" id="logsDrawer">
+    <div class="bar" style="padding:6px 14px">
+      <strong style="font-size:12px">Nhật ký hệ thống</strong>
+      <div class="spacer"></div>
+      <button class="btn sm ghost" id="btnClearLog">Xoá log</button>
+      <button class="btn sm ghost" id="btnCloseLogs">Thu gọn ▾</button>
+    </div>
+    <div class="logs-body" id="logsBody"></div>
+  </div>
+  <footer class="statusbar">
+    <span class="sb-last" id="sbLastLog">Sẵn sàng</span>
+    <button class="btn sm ghost" id="btnToggleLogs">Nhật ký (<span id="logCount">0</span>) ▴</button>
+  </footer>
+</div>
+
+<!-- Cookie Modal -->
+<div class="modal-bg" id="cookieModal">
+  <div class="modal">
+    <strong>Nạp Cookie (JSON Cookie-Editor hoặc Netscape cookies.txt)</strong>
+    <textarea id="cookieInput" rows="10" placeholder='[{"name":"...","value":"...","domain":".muse.ai"}]'></textarea>
+    <div class="row" style="justify-content:flex-end">
+      <button class="btn sm" id="btnCookieCancel">Huỷ</button>
+      <button class="btn sm primary" id="btnCookieSave">Nạp Cookie</button>
+    </div>
+  </div>
+</div>
+
+<!-- Dump Controls Modal -->
+<div class="modal-bg" id="dumpModal">
+  <div class="modal">
+    <div class="row">
+      <strong>Soi selector DOM trực tiếp trên Muse</strong>
+      <div class="spacer"></div>
+      <button class="btn sm" id="btnDumpClose">Đóng</button>
+    </div>
+    <pre class="dump" id="dumpOutput"></pre>
+  </div>
+</div>
+
+<!-- Auto Batch Login Modal -->
+<div class="modal-bg" id="batchLoginModal">
+  <div class="modal">
+    <div class="row">
+      <strong>⚡ Auto Batch Login (Email + tự lấy mã OTP từ Mailbox)</strong>
+      <div class="spacer"></div>
+      <button class="btn sm" id="btnBatchClose">Đóng</button>
+    </div>
+    <div class="muted" style="font-size:12px">
+      Mỗi dòng 1 tài khoản: <code>email@domain.com | https://gndaihub.site/mailbox?email=...</code>
+    </div>
+    <textarea id="batchLoginInput" rows="8" placeholder="onubdq7sb5ovgoplte@gndaihub.site | https://gndaihub.site/mailbox?email=onubdq7sb5ovgoplte%40gndaihub.site"></textarea>
+    <div class="row">
+      <span class="muted">Luồng song song</span>
+      <select id="batchConcurrency">
+        <option value="1">1 (an toàn nhất)</option>
+        <option value="2">2</option>
+        <option value="3">3</option>
+      </select>
+      <div class="spacer"></div>
+      <button class="btn sm danger" id="btnBatchStop" style="display:none">Dừng</button>
+      <button class="btn sm primary" id="btnBatchStart">▶ Bắt đầu Batch Login</button>
+    </div>
+    <div id="batchLoginStatus" class="muted" style="font-size:12px;max-height:180px;overflow:auto"></div>
+  </div>
+</div>
+
+<!-- Project Name Modal (replaces window.prompt which Electron blocks) -->
+<div class="modal-bg" id="projModal">
+  <div class="modal" style="width:420px">
+    <strong id="projModalTitle">Dự án mới</strong>
+    <input class="input" id="projModalInput" placeholder="Nhập tên dự án...">
+    <div class="row" style="justify-content:flex-end">
+      <button class="btn sm" id="btnProjCancel">Huỷ</button>
+      <button class="btn sm primary" id="btnProjConfirm">Lưu</button>
+    </div>
+  </div>
+</div>
+
+<!-- Add Account Modal -->
+<div class="modal-bg" id="addAccModal">
+  <div class="modal" style="width:460px">
+    <strong>Thêm tài khoản Muse</strong>
+    <div class="field">
+      <label>Email</label>
+      <input class="input" id="addAccEmail" placeholder="email@domain.com">
+    </div>
+    <div class="field">
+      <label>Tên hiển thị (để trống sẽ tự lấy theo email)</label>
+      <input class="input" id="addAccName" placeholder="VD: TK 1">
+    </div>
+    <div class="field">
+      <label>Link Mailbox OTP (tùy chọn)</label>
+      <input class="input" id="addAccMailbox" placeholder="https://gndaihub.site/mailbox?email=...">
+    </div>
+    <div class="row" style="gap:10px">
+      <div class="field" style="flex:1">
+        <label>Proxy</label>
+        <select id="addAccProxy"><option value="">Mạng máy</option></select>
+      </div>
+      <div class="field" style="width:90px">
+        <label>Số luồng</label>
+        <input class="input num" type="number" id="addAccThreads" min="1" max="50" value="1" style="width:100%">
+      </div>
+    </div>
+    <div class="row" style="justify-content:flex-end;margin-top:4px">
+      <button class="btn sm" id="btnAddAccCancel">Huỷ</button>
+      <button class="btn sm primary" id="btnAddAccSave">Thêm tài khoản</button>
+    </div>
+  </div>
+</div>
+
+<!-- One-Time HMA VPN Fallback Onboarding Modal -->
+<div class="modal-bg" id="hmaOnboardingModal">
+  <div class="modal" style="width:520px">
+    <div class="row">
+      <strong style="font-size:15px">🍁 Phát hiện ứng dụng HMA VPN bản quyền trên máy</strong>
+    </div>
+    <div class="muted" style="font-size:12.5px;line-height:1.55">
+      Hệ thống vừa kiểm tra và phát hiện máy của bạn đã cài sẵn <b>HMA VPN</b> có <b>License hợp lệ</b> <span id="hmaOnboardLicenseTag" style="color:#86efac"></span>.<br>
+      Bạn có muốn dùng <b>HMA Canada</b> làm mạng dự phòng (Fallback) khi hết hoặc thiếu Proxy để xoay không?
+    </div>
+    <div class="card" style="padding:10px 12px;background:rgba(255,255,255,.03);gap:6px">
+      <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-weight:600;font-size:13px">
+        <input type="checkbox" id="hmaOnboardCheckbox" checked style="margin-top:3px">
+        <span>Sử dụng HMA Canada để Fallback khi thiếu/hết Proxy (không dồn quá 2 TK vào 1 proxy sống)</span>
+      </label>
+      <div class="muted" style="font-size:11.5px;padding-left:22px;line-height:1.45">
+        • Tự động tắt HMA khi chạy Proxy và tự ngắt HMA ngay khi chạy xong để toàn máy không bị kẹt Proxy.<br>
+        • Bảng này <b>chỉ hỏi đúng 1 lần duy nhất</b> (có thể đổi lại bất cứ lúc nào trong tab <b>Cài đặt</b>). Nếu sau này bạn gỡ HMA hoặc hết hạn License, app sẽ tự kiểm tra lại và tự tắt.
+      </div>
+    </div>
+    <div class="row" style="justify-content:flex-end;gap:8px">
+      <button class="btn sm" id="btnHmaOnboardDecline" type="button">Không dùng (Chỉ chạy Proxy)</button>
+      <button class="btn sm primary" id="btnHmaOnboardConfirm" type="button">🍁 Lưu lựa chọn</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const S = {
+  state: null,
+  projectId: null,
+  mode: 'video',
+  ratio: '16:9',
+  count: 1,
+  pairMode: 'pair',
+  refs: [],
+  selectedIds: new Set(),
+  cookieAccId: null,
+  projAction: null,
+};
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+
+async function api(method, url, body) {
+  const res = await fetch(url, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json();
+  if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+async function refresh() {
+  const q = S.projectId ? `?projectId=${S.projectId}` : '';
+  const data = await api('GET', `/api/muse/state${q}`);
+  S.state = data;
+  S.projectId = data.activeProjectId;
+  renderAll();
+}
+
+async function loadLibrary() {
+  const pid = $('#libProject').value;
+  const type = $('#libType').value;
+  const search = $('#libSearch').value.trim();
+  const qs = new URLSearchParams();
+  if (pid) qs.set('projectId', pid);
+  if (type) qs.set('type', type);
+  if (search) qs.set('search', search);
+  const data = await api('GET', `/api/muse/library?${qs.toString()}`);
+  $('#libCounts').textContent = `${data.counts.all} file (${data.counts.image} ảnh · ${data.counts.video} video)`;
+  $('#libGrid').innerHTML = data.items.length ? data.items.map((it) => {
+    const src = `/api/muse/media?path=${encodeURIComponent(it.path)}`;
+    return `<div class="lib-card">
+      ${it.type === 'video' ? `<video src="${src}" controls preload="metadata"></video>` : `<img src="${src}" loading="lazy" alt="">`}
+      <div class="lib-meta">
+        <b title="${esc(it.name)}">${esc(it.name)}</b>
+        <span class="muted">${esc(it.projectName)}</span>
+        <span class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(it.prompt)}">${esc(it.prompt)}</span>
+      </div>
+    </div>`;
+  }).join('') : `<div class="muted" style="padding:28px">Chưa có ảnh/video nào đã tạo.</div>`;
+
+  $('#libMerges').innerHTML = data.merges.length
+    ? `<strong style="display:block;margin:8px 0">Video đã ghép (${data.merges.length})</strong>` +
+      data.merges.map((m) => `<span class="stat-pill" style="margin:0 6px 6px 0">${esc(m.name)} (${m.clips} clip)</span>`).join('')
+    : '';
+}
+
+function getVisibleTasks() {
+  const d = S.state; if (!d) return [];
+  const filter = $('#statusFilter').value;
+  const search = $('#searchInput').value.trim().toLowerCase();
+  return d.tasks.filter((t) => {
+    if (filter !== 'all') {
+      if (filter === 'error' && t.status !== 'error' && t.status !== 'stopped') return false;
+      else if (filter !== 'error' && t.status !== filter) return false;
+    }
+    if (search && !`${t.name} ${t.prompt}`.toLowerCase().includes(search)) return false;
+    return true;
+  });
+}
+
+function renderAll() {
+  const d = S.state; if (!d) return;
+  $('#statRunning').textContent = d.summary.runningCount;
+  $('#statQueued').textContent = d.summary.queuedCount;
+  $('#statAccs').textContent = d.summary.activeAccounts;
+  $('#quickVis').value = d.settings.browser_visibility || 'offscreen';
+
+  $('#projectSelect').innerHTML = d.projects.map((p) =>
+    `<option value="${p.id}" ${p.id === d.activeProjectId ? 'selected' : ''}>${esc(p.name)} (${p.stats.done}/${p.stats.total})</option>`
+  ).join('');
+  const curLibProj = $('#libProject').value;
+  $('#libProject').innerHTML = `<option value="">Tất cả dự án</option>` + d.projects.map((p) =>
+    `<option value="${p.id}" ${String(p.id) === curLibProj ? 'selected' : ''}>${esc(p.name)}</option>`
+  ).join('');
+
+  const ratios = d.ratios || ['16:9','9:16','1:1','4:3','3:4'];
+  $('#ratioChips').innerHTML = ratios.map((r) => `<button class="chip ${r===S.ratio?'on':''}" data-r="${r}">${r}</button>`).join('');
+
+  // Tasks
+  const accMap = Object.fromEntries(d.accounts.map((a) => [a.id, a.name]));
+  const tasks = getVisibleTasks();
+  $('#taskBody').innerHTML = tasks.length ? tasks.map((t) => `
+    <tr>
+      <td><input type="checkbox" class="tchk" data-id="${t.id}" ${S.selectedIds.has(t.id)?'checked':''}></td>
+      <td class="muted">${t.stt}</td>
+      <td><div><b>${esc(t.name)}</b></div><div class="prompt-cell muted" title="${esc(t.prompt)}">${esc(t.prompt)}</div></td>
+      <td>${t.type === 'video' ? 'Video' : `Ảnh (${t.count})`}</td>
+      <td class="muted">${esc(accMap[t.account_id] || '—')}</td>
+      <td>
+        <span class="st st-${esc(t.status)}">${esc(t.status)}</span>
+        ${t.status==='running'?`<div class="progress"><i style="width:${t.progress||5}%"></i></div>`:''}
+        <div class="muted" style="font-size:11px;margin-top:2px" title="${esc(t.last_reply || t.error || '')}">${esc(t.message || t.error || '')}</div>
+      </td>
+      <td>
+        <div style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap">
+          <span>${(t.outputs||[]).length ? `${t.outputs.length} file` : '—'}</span>
+          ${(t.account_id || t.status==='running') ? `<button class="btn" style="padding:2px 6px;font-size:11px;line-height:1.2" onclick="openTaskWin(${t.id})" title="Mở cửa sổ trình duyệt của tác vụ này để theo dõi">Mở</button><button class="btn" style="padding:2px 6px;font-size:11px;line-height:1.2" onclick="hideTaskWin(${t.id})" title="Ẩn cửa sổ trình duyệt (tiếp tục chạy ngầm)">Ẩn</button>` : ''}
+        </div>
+      </td>
+    </tr>
+  `).join('') : `<tr><td colspan="7" class="muted" style="text-align:center;padding:32px">Chưa có tác vụ nào — nhập prompt bên phải rồi bấm Tạo &amp; Chạy</td></tr>`;
+
+  // Accounts
+  if (document.activeElement !== $('#setConcurrent')) $('#setConcurrent').value = d.settings.concurrent_accounts;
+  if (document.activeElement !== $('#setThreads')) $('#setThreads').value = d.settings.total_threads;
+  if (document.activeElement !== $('#setGlobalAccThreads')) $('#setGlobalAccThreads').value = d.settings.global_account_threads || '';
+  if (document.activeElement !== $('#setMode')) $('#setMode').value = d.settings.schedule_mode;
+  const globalAccThr = Number(d.settings.global_account_threads) > 0 ? Math.max(1, Number(d.settings.global_account_threads)) : 0;
+  const hmaFallbackOn = d.settings.hma_fallback_enabled !== false;
+  const maxPerPx = Math.max(1, Number(d.settings.max_accounts_per_proxy) || 2);
+  const hma = d.hma || d.summary?.hma || {};
+  const hmaInstalled = Boolean(hma.installed);
+  const hmaLicensed = Boolean(hma.licenseValid);
+  const hmaUsable = Boolean(hmaInstalled && hmaLicensed);
+  const hmaEffectiveOn = hmaFallbackOn && hmaUsable;
+
+  if ($('#chkHmaFallback')) {
+    $('#chkHmaFallback').disabled = !hmaUsable;
+    $('#chkHmaFallback').title = hmaUsable
+      ? 'Bật/tắt chế độ dự phòng HMA Canada'
+      : (!hmaInstalled ? 'Máy chưa cài HMA VPN' : (hma.licenseReason || 'HMA chưa kích hoạt License hợp lệ'));
+  }
+
+  // Top nav & Settings HMA status
+  const navBtnOff = $('#btnHmaQuickOff');
+  if (!hmaInstalled) {
+    $('#hmaNavText').textContent = '🔗 Chỉ chạy Proxy (Máy không có HMA)';
+    navBtnOff.style.display = 'none';
+  } else if (!hmaLicensed) {
+    $('#hmaNavText').textContent = '⚠ HMA chưa có License · Chỉ chạy Proxy';
+    navBtnOff.style.display = 'none';
+  } else if (!hmaFallbackOn && !hma.connected) {
+    $('#hmaNavText').textContent = '🍁 HMA Fallback: Tắt';
+    navBtnOff.style.display = 'none';
+  } else if (hma.connected) {
+    const loc = hma.activeCity ? ` (${hma.activeCity}${hma.currentIp ? ' · ' + hma.currentIp : ''})` : (hma.currentIp ? ` (${hma.currentIp})` : '');
+    $('#hmaNavText').textContent = `🍁 HMA Đang Bật${loc}`;
+    navBtnOff.style.display = 'inline-flex';
+  } else {
+    $('#hmaNavText').textContent = `🔗 Pha Proxy (HMA Tắt · Fallback CA: Bật)`;
+    navBtnOff.style.display = 'none';
+  }
+  if ($('#proxyHmaHint')) {
+    const hmaAccCount = d.accounts.filter((a) => a.enabled && !a.has_healthy_proxy).length;
+    $('#proxyHmaHint').textContent = !hmaUsable
+      ? `${!hmaInstalled ? 'Máy không có HMA' : 'HMA chưa có License'} → Tự chia đều Proxy sống (ưu tiên ≤ ${maxPerPx} TK/proxy)`
+      : (hmaFallbackOn
+          ? `Giới hạn ≤ ${maxPerPx} TK/proxy · ${hmaAccCount} TK dư/thiếu proxy → 🍁 HMA Canada`
+          : `Giới hạn ≤ ${maxPerPx} TK/proxy · HMA Fallback đang Tắt`);
+  }
+  if ($('#hmaSettingsInfo')) {
+    if (!hmaInstalled) {
+      $('#hmaSettingsInfo').innerHTML = `<span style="color:#fcd34d">Máy này không có (hoặc đã gỡ) HMA VPN — đã tự động tắt Fallback và chia tải đều trên các Proxy sống.</span>`;
+    } else if (!hmaLicensed) {
+      $('#hmaSettingsInfo').innerHTML = `<span style="color:#fca5a5">Đã cài HMA VPN nhưng <b>${esc(hma.licenseReason || 'chưa kích hoạt License bản quyền')}</b> — đã tự động tắt HMA Fallback (cài app nhưng không có License thì không dùng được).</span>`;
+    } else {
+      const licBadge = `<span style="color:#86efac">License hợp lệ (${esc(hma.licenseType || 'active')}${hma.walletKeyMasked ? ' · ' + esc(hma.walletKeyMasked) : ''})</span>`;
+      const stBadge = hma.connected
+        ? `<b style="color:#86efac">Đang kết nối ${esc(hma.activeCity || 'Canada')} (${esc((hma.activeCountryId || 'ca').toUpperCase())})</b>${hma.currentIp ? ` · IP: <code>${esc(hma.currentIp)}</code>` : ''}`
+        : `<b>Đã ngắt HMA</b> (Toàn máy chạy Proxy bình thường)`;
+      const errHtml = hma.lastError ? `<div style="color:#fca5a5;margin-top:4px">⚠ ${esc(hma.lastError)}</div>` : '';
+      $('#hmaSettingsInfo').innerHTML = `Bản quyền: ${licBadge}<br>Trạng thái: ${stBadge}${errHtml}`;
+    }
+  }
+
+  const noProxyLabel = hmaEffectiveOn ? '🍁 HMA Canada (Auto)' : 'Chưa có Proxy (Khoá)';
+  $('#accBody').innerHTML = d.accounts.length ? d.accounts.map((a) => {
+    const pct = Math.min(100, Math.max(0, Number(a.quota_percent) || 0));
+    const isCooldown = a.cooldown_until && Date.parse(a.cooldown_until) > Date.now();
+    const barCls = a.quota_exhausted || isCooldown || pct >= 95 ? 'full' : (pct >= 75 ? 'warn' : '');
+    const ownThr = Math.max(1, Number(a.threads ?? Math.max(Number(a.img_threads)||1, Number(a.vid_threads)||1)));
+    const effThr = globalAccThr || ownThr;
+    const cooldownTag = isCooldown ? ` · ${esc(a.cooldown_reason || 'Tạm nghỉ')}` : '';
+    const pxBrokenFallback = a.proxy_id && !a.has_healthy_proxy && hmaFallbackOn;
+    return `<tr>
+      <td><input type="checkbox" ${a.enabled?'checked':''} onchange="patchAcc('${a.id}', { enabled: this.checked })"></td>
+      <td>
+        <div><b>${esc(a.name)}</b> <span class="muted" style="font-size:11px">#${a.stt}</span></div>
+        <div class="muted" style="font-size:11px">${esc(a.email || '')} ${a.running_tasks||0}/${effThr} luồng</div>
+      </td>
+      <td>
+        <input class="input num" type="number" min="1" max="50" value="${globalAccThr ? effThr : ownThr}" ${globalAccThr ? `disabled style="opacity:.55" title="Đang áp dụng Luồng chung/TK = ${globalAccThr}"` : 'title="Số luồng riêng của TK (ảnh & video)"'} onchange="const v=Math.max(1,Number(this.value)||1); patchAcc('${a.id}', { threads: v, img_threads: v, vid_threads: v })">
+      </td>
+      <td>
+        <select style="width:140px" onchange="patchAcc('${a.id}', { proxy_id: this.value || null })">
+          <option value="">${noProxyLabel}</option>
+          ${d.proxies.map((p) => `<option value="${p.id}" ${a.proxy_id===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}
+        </select>
+        ${pxBrokenFallback ? `<div class="muted" style="font-size:10.5px;color:#fcd34d;margin-top:2px">Proxy lỗi → 🍁 HMA CA</div>` : ''}
+      </td>
+      <td><span class="st st-${esc(a.cookie_status)}">${esc(a.cookie_status)} (${a.cookie_count||0})</span></td>
+      <td>
+        <div class="quota-wrap" title="${esc(a.cooldown_reason || a.quota_text || '')}">
+          <div class="quota-head">
+            <b>${pct}%${a.quota_exhausted ? ' · Hết' : ''}${cooldownTag}</b>
+            <span class="muted">${esc(a.quota_reset || '')}</span>
+          </div>
+          <div class="quota-bar ${barCls}"><i style="width:${pct}%"></i></div>
+          <div class="quota-sub">${esc(a.cooldown_reason || a.quota_text || 'Chưa kiểm tra')}</div>
+        </div>
+      </td>
+      <td class="muted">${a.stats_done||0}✓ / ${a.stats_error||0}✕</td>
+      <td>
+        <div class="row" style="gap:4px">
+          <button class="btn sm ${a.cookie_status==='ok'?'':'primary'}" onclick="autoLoginAcc('${a.id}')" title="Tự động đăng nhập / đăng nhập lại">${a.cookie_status==='ok'?'Login lại':'Login'}</button>
+          <button class="btn sm" onclick="accAct('${a.id}','login')">Mở</button>
+          <button class="btn sm" onclick="accAct('${a.id}','check_quota')">Quota</button>
+          <button class="btn sm" onclick="accAct('${a.id}','check_cookie')">KT</button>
+          <button class="btn sm ghost" onclick="openCookie('${a.id}')">Cookie</button>
+          <button class="btn sm ghost" onclick="dumpControls('${a.id}')" title="Soi selector DOM">UI</button>
+          <button class="btn sm ghost" style="color:#fca5a5" onclick="delAcc('${a.id}')">Xoá</button>
+        </div>
+      </td>
+    </tr>`;
+  }).join('') : `<tr><td colspan="8" class="muted" style="text-align:center;padding:32px">Chưa có tài khoản — bấm <b>⚡ Batch Login</b> hoặc <b>+ Thêm TK</b></td></tr>`;
+
+  // Proxies
+  $('#proxyBody').innerHTML = d.proxies.length ? d.proxies.map((p) => `
+    <tr>
+      <td><b>${esc(p.name)}</b></td>
+      <td class="muted">${esc(p.scheme)}://${esc(p.host)}:${p.port}</td>
+      <td><span class="st st-${esc(p.status === 'cooldown' ? 'error' : p.status)}" title="${esc(p.cooldown_reason || '')}">${esc(p.status === 'cooldown' ? 'tạm khóa' : p.status)}</span></td>
+      <td><b>${p.health_score ?? 100}</b> <span class="muted">(${esc(p.health_grade || 'Tốt')})</span></td>
+      <td class="muted" style="font-size:11.5px">${p.ok_count||0}✓ / ${p.total_errors||0}✕ · đổi ${p.reassigned_count||0}</td>
+      <td>${p.latency_ms ? p.latency_ms+'ms' : '—'}</td>
+      <td>${p.used_by||0} TK</td>
+      <td class="row">
+        <button class="btn sm" onclick="testPx('${p.id}')">Test</button>
+        <button class="btn sm ghost" style="color:#fca5a5" onclick="delPx('${p.id}')">Xoá</button>
+      </td>
+    </tr>
+  `).join('') : `<tr><td colspan="6" class="muted" style="text-align:center;padding:28px">Chưa có proxy</td></tr>`;
+
+  // Folder Picker & Open Output
+async function pickOutputFolder() {
+  try {
+    const r = await api('POST', '/api/muse/pick-folder', { save: true });
+    if (!r.canceled && r.path) {
+      await refresh();
+      alert('Đã đổi thư mục lưu tất cả dự án sang:\n' + r.path);
+    }
+  } catch (e) {
+    alert(e.message);
+  }
+}
+const openOutputFolder = () => api('POST', '/api/muse/open-folder', {}).catch((e) => alert(e.message));
+$('#btnPickOutputQuick').onclick = pickOutputFolder;
+$('#btnOpenOutputQuick').onclick = openOutputFolder;
+$('#btnPickOutputSettings').onclick = pickOutputFolder;
+$('#btnOpenOutputSettings').onclick = openOutputFolder;
+
+// Settings
+  document.querySelectorAll('[data-s]').forEach((el) => {
+    const k = el.dataset.s;
+    if (el.type === 'checkbox') el.checked = Boolean(d.settings[k]);
+    else if (d.settings[k] !== undefined) el.value = d.settings[k];
+  });
+
+  renderLogs(d.logs || []);
+}
+
+function renderLogs(logs) {
+  $('#logCount').textContent = logs.length;
+  const last = logs[logs.length - 1];
+  $('#sbLastLog').textContent = last ? `[${last.time}] ${last.message}` : 'Sẵn sàng';
+  const el = $('#logsBody');
+  el.innerHTML = logs.map((l) => `<div class="log-line log-${esc(l.level)}">[${esc(l.time)}] ${esc(l.message)}</div>`).join('');
+  el.scrollTop = el.scrollHeight;
+}
+
+window.openTaskWin = (id) => api('POST', '/api/muse/tasks/action', { action: 'open_browser', ids: [id] }).catch((e) => alert(e.message));
+window.hideTaskWin = (id) => api('POST', '/api/muse/tasks/action', { action: 'hide_browser', ids: [id] }).catch((e) => alert(e.message));
+
+window.patchAcc = (id, patch) => api('PATCH', `/api/muse/accounts/${encodeURIComponent(id)}`, patch).then(refresh);
+window.accAct = (id, action) => api('POST', `/api/muse/accounts/${encodeURIComponent(id)}/action`, { action }).then(refresh).catch((e) => alert(e.message));
+window.bulkAcc = (action) => api('POST', '/api/muse/accounts/action', { action }).then(refresh).catch((e) => alert(e.message));
+window.delAcc = (id) => confirm('Xoá tài khoản này?') && api('DELETE', `/api/muse/accounts/${encodeURIComponent(id)}`).then(refresh);
+window.openCookie = (id) => { S.cookieAccId = id; $('#cookieInput').value = ''; $('#cookieModal').classList.add('open'); };
+window.dumpControls = (id) => api('POST', `/api/muse/accounts/${encodeURIComponent(id)}/action`, { action: 'dump_controls' })
+  .then((r) => { $('#dumpOutput').textContent = JSON.stringify(r, null, 2); $('#dumpModal').classList.add('open'); })
+  .catch((e) => alert(e.message));
+window.testPx = (id) => api('POST', `/api/muse/proxies/${encodeURIComponent(id)}/test`).then(refresh);
+window.delPx = (id) => api('DELETE', `/api/muse/proxies/${encodeURIComponent(id)}`).then(refresh);
+
+// Tabs
+document.querySelectorAll('.tab').forEach((b) => b.onclick = () => {
+  document.querySelectorAll('.tab').forEach((x) => x.classList.remove('active'));
+  document.querySelectorAll('.page').forEach((x) => x.classList.remove('active'));
+  b.classList.add('active');
+  $(`#page-${b.dataset.tab}`).classList.add('active');
+  if (b.dataset.tab === 'library') loadLibrary().catch((e) => alert(e.message));
+});
+
+// Logs drawer toggle
+$('#btnToggleLogs').onclick = () => $('#logsDrawer').classList.toggle('open');
+$('#btnCloseLogs').onclick = () => $('#logsDrawer').classList.remove('open');
+
+// Composer
+$('#modeSeg').onclick = (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  S.mode = b.dataset.mode;
+  $('#modeSeg').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+  $('#countField').style.display = S.mode === 'image' ? 'flex' : 'none';
+  $('#pairSeg').style.display = S.mode === 'image-to-video' ? 'none' : 'grid';
+  $('#i2vHint').style.display = S.mode === 'image-to-video' ? 'block' : 'none';
+};
+$('#pairSeg').onclick = (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  S.pairMode = b.dataset.pair;
+  $('#pairSeg').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+};
+$('#ratioChips').onclick = (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  S.ratio = b.dataset.r;
+  $('#ratioChips').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+};
+$('#countChips').onclick = (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  S.count = Number(b.dataset.c);
+  $('#countChips').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+};
+$('#promptInput').oninput = () => {
+  const sep = $('#sepInput').value;
+  const txt = $('#promptInput').value;
+  const cnt = (sep ? txt.split(sep) : txt.split('\n')).map((s) => s.trim()).filter(Boolean).length;
+  $('#promptCount').textContent = `(${cnt})`;
+};
+
+$('#btnPickRefs').onclick = () => $('#refFiles').click();
+$('#refFiles').onchange = async (e) => {
+  const files = [...e.target.files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  if (!files.length) return;
+  const payload = [];
+  for (const f of files) {
+    const dataUrl = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(f); });
+    payload.push({ name: f.name, dataUrl });
+  }
+  const r = await api('POST', '/api/muse/refs', { files: payload });
+  S.refs.push(...r.files.map((x) => x.path));
+  $('#refCount').textContent = S.refs.length;
+  $('#refList').textContent = S.refs.map((p) => p.split(/[\\/]/).pop()).join(', ');
+};
+$('#btnClearRefs').onclick = () => { S.refs = []; $('#refCount').textContent = '0'; $('#refList').textContent = ''; };
+
+async function submitTasks(runImmediately) {
+  const promptText = $('#promptInput').value;
+  if (!promptText.trim()) return alert('Hãy nhập prompt trước.');
+  if (S.mode === 'image-to-video') {
+    if (!S.refs.length) return alert('Chế độ Ảnh → Video cần chọn ít nhất 1 ảnh.');
+    await api('POST', '/api/muse/tasks/image-to-video', {
+      projectId: S.projectId, promptText, separator: $('#sepInput').value, ratio: S.ratio, refs: S.refs, runImmediately,
+    });
+  } else {
+    await api('POST', '/api/muse/tasks/bulk', {
+      projectId: S.projectId, type: S.mode, promptText, separator: $('#sepInput').value, ratio: S.ratio, count: S.count, refs: S.refs, pairMode: S.pairMode, runImmediately,
+    });
+  }
+  $('#promptInput').value = '';
+  $('#promptCount').textContent = '(0)';
+  await refresh();
+}
+$('#btnCreateRun').onclick = () => submitTasks(true).catch((e) => alert(e.message));
+$('#btnCreateOnly').onclick = () => submitTasks(false).catch((e) => alert(e.message));
+
+// Quick Select
+$('#quickSelect').onchange = (e) => {
+  const v = e.target.value; e.target.value = '';
+  const vis = getVisibleTasks();
+  if (v === 'all') vis.forEach((t) => S.selectedIds.add(t.id));
+  else if (v === 'none') S.selectedIds.clear();
+  else if (v === 'invert') vis.forEach((t) => S.selectedIds.has(t.id) ? S.selectedIds.delete(t.id) : S.selectedIds.add(t.id));
+  else if (v === 'error') { S.selectedIds.clear(); vis.filter((t) => t.status === 'error' || t.status === 'stopped').forEach((t) => S.selectedIds.add(t.id)); }
+  else if (v === 'done') { S.selectedIds.clear(); vis.filter((t) => t.status === 'done').forEach((t) => S.selectedIds.add(t.id)); }
+  else if (v === 'wait') { S.selectedIds.clear(); vis.filter((t) => t.status === 'wait').forEach((t) => S.selectedIds.add(t.id)); }
+  else if (v === 'image') { S.selectedIds.clear(); vis.filter((t) => t.type === 'image').forEach((t) => S.selectedIds.add(t.id)); }
+  else if (v === 'video') { S.selectedIds.clear(); vis.filter((t) => t.type === 'video').forEach((t) => S.selectedIds.add(t.id)); }
+  else if (v === 'video_done') { S.selectedIds.clear(); vis.filter((t) => t.type === 'video' && t.status === 'done').forEach((t) => S.selectedIds.add(t.id)); }
+  renderAll();
+};
+$('#btnRenumber').onclick = () => api('POST', '/api/muse/tasks/action', { action: 'renumber', projectId: S.projectId }).then(refresh);
+
+// Projects & tasks
+$('#projectSelect').onchange = (e) => { S.projectId = Number(e.target.value); S.selectedIds.clear(); refresh(); };
+function openProjModal(action, initialName = '') {
+  S.projAction = action;
+  $('#projModalTitle').textContent = action === 'create' ? 'Tạo dự án mới' : 'Đổi tên dự án';
+  $('#projModalInput').value = initialName;
+  $('#projModal').classList.add('open');
+  setTimeout(() => { $('#projModalInput').focus(); $('#projModalInput').select(); }, 30);
+}
+async function submitProjModal() {
+  const name = $('#projModalInput').value.trim();
+  if (!name) return;
+  if (S.projAction === 'create') {
+    const r = await api('POST', '/api/muse/projects', { name });
+    S.projectId = r.project.id;
+  } else if (S.projAction === 'rename' && S.projectId) {
+    await api('PATCH', `/api/muse/projects/${S.projectId}`, { name });
+  }
+  $('#projModal').classList.remove('open');
+  refresh();
+}
+$('#btnProjNew').onclick = () => openProjModal('create', '');
+$('#btnProjRename').onclick = () => {
+  const cur = (S.state?.projects || []).find((p) => p.id === S.projectId);
+  openProjModal('rename', cur ? cur.name : '');
+};
+$('#btnProjCancel').onclick = () => $('#projModal').classList.remove('open');
+$('#btnProjConfirm').onclick = submitProjModal;
+$('#projModalInput').onkeydown = (e) => {
+  if (e.key === 'Enter') submitProjModal();
+  if (e.key === 'Escape') $('#projModal').classList.remove('open');
+};
+$('#btnProjDel').onclick = async () => { if (confirm('Xoá dự án này và mọi tác vụ bên trong?')) { await api('DELETE', `/api/muse/projects/${S.projectId}`); S.projectId = null; refresh(); } };
+$('#quickVis').onchange = (e) => api('POST', '/api/muse/settings', { browser_visibility: e.target.value });
+$('#statusFilter').onchange = renderAll;
+$('#searchInput').oninput = renderAll;
+$('#taskBody').onchange = (e) => {
+  if (!e.target.classList.contains('tchk')) return;
+  const id = Number(e.target.dataset.id);
+  if (e.target.checked) S.selectedIds.add(id); else S.selectedIds.delete(id);
+};
+$('#chkAll').onchange = (e) => {
+  document.querySelectorAll('.tchk').forEach((c) => { c.checked = e.target.checked; const id = Number(c.dataset.id); if (e.target.checked) S.selectedIds.add(id); else S.selectedIds.delete(id); });
+};
+$('#btnRunSel').onclick = () => api('POST', '/api/muse/tasks/action', { action: 'run', ids: [...S.selectedIds] }).then(refresh);
+$('#btnRetryErr').onclick = () => api('POST', '/api/muse/tasks/action', { action: 'retry_errors', projectId: S.projectId }).then(refresh);
+$('#btnStopSel').onclick = () => api('POST', '/api/muse/tasks/action', { action: 'stop', ids: [...S.selectedIds] }).then(refresh);
+$('#btnDelSel').onclick = () => { if (S.selectedIds.size && confirm('Xoá tác vụ đã chọn?')) api('POST', '/api/muse/tasks/action', { action: 'delete', ids: [...S.selectedIds] }).then(() => { S.selectedIds.clear(); refresh(); }); };
+$('#btnMerge').onclick = () => api('POST', '/api/muse/merge', { projectId: S.projectId, taskIds: [...S.selectedIds] }).then((r) => { alert('Đã ghép: ' + r.merge.path); refresh(); }).catch((e) => alert(e.message));
+$('#btnRefresh').onclick = refresh;
+
+// Library
+$('#btnLibRefresh').onclick = loadLibrary;
+$('#libType').onchange = loadLibrary;
+$('#libProject').onchange = loadLibrary;
+$('#libSearch').oninput = loadLibrary;
+
+// Accounts & Proxies
+$('#btnAddAcc').onclick = () => {
+  $('#addAccEmail').value = '';
+  $('#addAccName').value = '';
+  $('#addAccMailbox').value = '';
+  $('#addAccThreads').value = 1;
+  const proxies = S.state?.proxies || [];
+  const hmaOn = S.state?.settings?.hma_fallback_enabled !== false;
+  $('#addAccProxy').innerHTML = `<option value="">${hmaOn ? '🍁 Tự gán Proxy hoặc HMA Canada' : 'Tự gán Proxy rảnh'}</option>` + proxies.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  $('#addAccModal').classList.add('open');
+  setTimeout(() => $('#addAccEmail').focus(), 30);
+};
+$('#btnAddAccCancel').onclick = () => $('#addAccModal').classList.remove('open');
+$('#btnAddAccSave').onclick = async () => {
+  const email = $('#addAccEmail').value.trim();
+  const name = $('#addAccName').value.trim() || (email ? email.split('@')[0] : '');
+  const mailbox_url = $('#addAccMailbox').value.trim();
+  const proxy_id = $('#addAccProxy').value || null;
+  const threads = Math.max(1, Number($('#addAccThreads').value) || 1);
+  if (!email && !name) {
+    alert('Vui lòng nhập Email hoặc Tên tài khoản.');
+    return;
+  }
+  const created = await api('POST', '/api/muse/accounts', {
+    name,
+    email,
+    mailbox_url,
+    proxy_id,
+    threads,
+    img_threads: threads,
+    vid_threads: threads,
+  });
+  $('#addAccModal').classList.remove('open');
+  await refresh();
+  const accId = created?.account?.id;
+  const loginMode = S.state?.settings?.login_mode || 'auto';
+  if (accId) {
+    if (loginMode === 'auto' && email) {
+      const line = mailbox_url ? `${email} | ${mailbox_url}` : email;
+      api('POST', '/api/muse/accounts/batch-login', { raw: line, concurrency: 1 }).catch(() => {});
+    } else {
+      api('POST', `/api/muse/accounts/${encodeURIComponent(accId)}/action`, { action: 'login' }).catch(() => {});
+    }
+  }
+};
+const saveSched = () => {
+  const gVal = $('#setGlobalAccThreads').value.trim();
+  const globalAcc = gVal ? Math.max(1, Number(gVal) || 1) : null;
+  return api('POST', '/api/muse/settings', {
+    concurrent_accounts: Math.max(1, Number($('#setConcurrent').value) || 2),
+    total_threads: Math.max(1, Number($('#setThreads').value) || 4),
+    global_account_threads: globalAcc,
+    schedule_mode: $('#setMode').value,
+  }).then(refresh);
+};
+$('#btnSaveSched').onclick = saveSched;
+$('#setConcurrent').onchange = saveSched;
+$('#setThreads').onchange = saveSched;
+$('#setGlobalAccThreads').onchange = saveSched;
+$('#setMode').onchange = saveSched;
+$('#btnProxyAdd').onclick = async () => { const r = await api('POST', '/api/muse/proxies', { raw: $('#proxyInput').value }); $('#proxyInput').value = ''; alert(`Đã thêm ${r.added} proxy`); refresh(); };
+$('#btnProxyTestAll').onclick = () => api('POST', '/api/muse/proxies/action', { action: 'test_all' }).then(refresh).catch((e) => alert(e.message));
+$('#btnProxyAssign').onclick = async () => {
+  try {
+    const r = await api('POST', '/api/muse/proxies/action', { action: 'assign_auto' });
+    await refresh();
+    const hmaOn = S.state?.settings?.hma_fallback_enabled !== false;
+    alert(
+      `Đã gán ${r.assigned}/${r.totalAccounts} tài khoản vào Proxy sống (tối đa ${r.maxPerProxy} TK/proxy — không dồn quá ngưỡng).\n` +
+      (r.hmaFallbackCount > 0
+        ? `→ ${r.hmaFallbackCount} tài khoản còn lại sẽ chạy qua ${hmaOn ? '🍁 HMA Canada Fallback' : 'trạng thái chờ (do HMA Fallback đang tắt)'}.`
+        : 'Tất cả tài khoản đều đã có Proxy khỏe.')
+    );
+  } catch (e) {
+    alert(e.message);
+  }
+};
+$('#btnProxyUnassign').onclick = () => api('POST', '/api/muse/proxies/action', { action: 'unassign_all' }).then(refresh);
+$('#btnProxyDelDead').onclick = () => api('POST', '/api/muse/proxies/action', { action: 'delete_dead' }).then(refresh);
+
+// HMA Controls & Instant Settings Toggle
+const runHmaAct = async (action) => {
+  try {
+    await api('POST', '/api/muse/hma/action', { action });
+    await refresh();
+  } catch (e) {
+    await refresh();
+    alert(e.message);
+  }
+};
+$('#btnHmaQuickOff').onclick = () => runHmaAct('disconnect');
+$('#btnHmaStatus').onclick = () => runHmaAct('status');
+$('#btnHmaConnect').onclick = () => runHmaAct('connect');
+$('#btnHmaRotate').onclick = () => runHmaAct('rotate');
+$('#btnHmaDisconnect').onclick = () => runHmaAct('disconnect');
+$('#chkHmaFallback').onchange = (e) => api('POST', '/api/muse/settings', { hma_fallback_enabled: e.target.checked }).then(refresh).catch((err) => alert(err.message));
+$('#chkHmaAutoOff').onchange = (e) => api('POST', '/api/muse/settings', { hma_auto_disconnect: e.target.checked }).then(refresh).catch((err) => alert(err.message));
+
+// Folder Picker & Open Output
+async function pickOutputFolder() {
+  try {
+    const r = await api('POST', '/api/muse/pick-folder', { save: true });
+    if (!r.canceled && r.path) {
+      await refresh();
+      alert('Đã đổi thư mục lưu tất cả dự án sang:\n' + r.path);
+    }
+  } catch (e) {
+    alert(e.message);
+  }
+}
+const openOutputFolder = () => api('POST', '/api/muse/open-folder', {}).catch((e) => alert(e.message));
+$('#btnPickOutputQuick').onclick = pickOutputFolder;
+$('#btnOpenOutputQuick').onclick = openOutputFolder;
+$('#btnPickOutputSettings').onclick = pickOutputFolder;
+$('#btnOpenOutputSettings').onclick = openOutputFolder;
+
+// Settings
+$('#btnSaveSettings').onclick = () => {
+  const payload = {};
+  document.querySelectorAll('[data-s]').forEach((el) => {
+    const k = el.dataset.s;
+    payload[k] = el.type === 'checkbox' ? el.checked : (el.type === 'number' ? Number(el.value) : el.value);
+  });
+  api('POST', '/api/muse/settings', payload).then(() => { alert('Đã lưu cài đặt.'); refresh(); }).catch((e) => alert(e.message));
+};
+
+// Modals & logs
+$('#btnCookieCancel').onclick = () => $('#cookieModal').classList.remove('open');
+$('#btnCookieSave').onclick = () => api('POST', `/api/muse/accounts/${encodeURIComponent(S.cookieAccId)}/action`, { action: 'import_cookies', cookies: $('#cookieInput').value })
+  .then((r) => { alert(`Đã nạp ${r.imported}/${r.total} cookie.`); $('#cookieModal').classList.remove('open'); refresh(); })
+  .catch((e) => alert(e.message));
+$('#btnDumpClose').onclick = () => $('#dumpModal').classList.remove('open');
+$('#btnClearLog').onclick = () => api('POST', '/api/muse/logs/clear').then(refresh);
+
+// Auto Batch Login
+let batchPollTimer = null;
+function renderBatchStatus(st) {
+  const box = $('#batchLoginStatus');
+  if (!st || !st.items) return;
+  $('#btnBatchStop').style.display = st.active ? 'inline-flex' : 'none';
+  $('#btnBatchStart').disabled = Boolean(st.active);
+  box.innerHTML = `<div style="margin-bottom:6px"><b>${st.active ? 'Đang chạy' : 'Trạng thái'}:</b> ${st.done}/${st.total} xong · ${st.succeeded || 0} thành công · ${st.failed || 0} lỗi/thủ công</div>` +
+    st.items.map((it) => `<div><span class="st st-${it.status==='done'?'ok':(it.status==='running'?'running':(it.status==='pending'?'wait':'error'))}">${esc(it.status)}</span> <b>${esc(it.email)}</b> — ${esc(it.step || it.error || '')}</div>`).join('');
+}
+async function pollBatchStatus() {
+  try {
+    const st = await api('GET', '/api/muse/accounts/batch-login/status');
+    renderBatchStatus(st);
+    if (!st.active && batchPollTimer) {
+      clearInterval(batchPollTimer);
+      batchPollTimer = null;
+      refresh();
+    }
+  } catch {}
+}
+$('#btnBatchLogin').onclick = () => { $('#batchLoginModal').classList.add('open'); pollBatchStatus(); };
+$('#btnLoginPending').onclick = async () => {
+  const pending = (S.state?.accounts || []).filter((a) => a.enabled !== false && a.cookie_status !== 'ok' && a.email);
+  if (!pending.length) return alert('Không có tài khoản nào đang bật mà chưa đăng nhập.');
+  const entries = pending.map((a) => ({ email: a.email, mailbox_url: a.mailbox_url || '' }));
+  $('#batchLoginInput').value = entries.map((e) => e.mailbox_url ? `${e.email} | ${e.mailbox_url}` : e.email).join('\n');
+  $('#batchLoginModal').classList.add('open');
+  try {
+    const st = await api('POST', '/api/muse/accounts/batch-login', {
+      entries,
+      concurrency: Math.max(1, Number($('#batchConcurrency').value) || 2),
+    });
+    renderBatchStatus(st);
+    if (batchPollTimer) clearInterval(batchPollTimer);
+    batchPollTimer = setInterval(pollBatchStatus, 2000);
+    refresh();
+  } catch (e) {
+    alert(e.message);
+  }
+};
+window.autoLoginAcc = async (id) => {
+  const a = (S.state?.accounts || []).find((x) => x.id === id);
+  if (!a || !a.email) return accAct(id, 'login');
+  $('#batchLoginInput').value = a.mailbox_url ? `${a.email} | ${a.mailbox_url}` : a.email;
+  $('#batchLoginModal').classList.add('open');
+  try {
+    const st = await api('POST', '/api/muse/accounts/batch-login', {
+      entries: [{ email: a.email, mailbox_url: a.mailbox_url || '' }],
+      concurrency: 1,
+    });
+    renderBatchStatus(st);
+    if (batchPollTimer) clearInterval(batchPollTimer);
+    batchPollTimer = setInterval(pollBatchStatus, 2000);
+    refresh();
+  } catch (e) {
+    alert(e.message);
+  }
+};
+$('#btnBatchClose').onclick = () => $('#batchLoginModal').classList.remove('open');
+$('#btnBatchStop').onclick = () => api('POST', '/api/muse/accounts/batch-login/stop').then(renderBatchStatus);
+$('#btnBatchStart').onclick = async () => {
+  const raw = $('#batchLoginInput').value.trim();
+  if (!raw) return alert('Hãy dán ít nhất 1 dòng email | mailbox URL.');
+  try {
+    const st = await api('POST', '/api/muse/accounts/batch-login', {
+      raw,
+      concurrency: Number($('#batchConcurrency').value) || 1,
+    });
+    renderBatchStatus(st);
+    if (batchPollTimer) clearInterval(batchPollTimer);
+    batchPollTimer = setInterval(pollBatchStatus, 2000);
+    refresh();
+  } catch (e) {
+    alert(e.message);
+  }
+};
+
+// SSE realtime
+const es = new EventSource('/api/muse/events');
+es.onmessage = (ev) => {
+  try {
+    const msg = JSON.parse(ev.data);
+    if (msg.type === 'log') {
+      if (S.state) { S.state.logs.push(msg.data); renderLogs(S.state.logs.slice(-150)); }
+    } else if (msg.type === 'state' || msg.type === 'task') {
+      refresh();
+    } else if (msg.type === 'logs_cleared') {
+      if (S.state) { S.state.logs = []; renderLogs([]); }
+    }
+  } catch {}
+};
+
+refresh();
+
+// Authoritative Startup HMA + License Check & One-Time Onboarding Prompt
+async function submitOnboardingChoice(enabled) {
+  try {
+    await api('POST', '/api/muse/hma/onboarding', { enabled: Boolean(enabled) });
+    $('#hmaOnboardingModal').classList.remove('open');
+    await refresh();
+  } catch (e) {
+    $('#hmaOnboardingModal').classList.remove('open');
+    await refresh();
+    alert(e.message);
+  }
+}
+$('#btnHmaOnboardConfirm').onclick = () => submitOnboardingChoice($('#hmaOnboardCheckbox').checked);
+$('#btnHmaOnboardDecline').onclick = () => submitOnboardingChoice(false);
+
+(async function runStartupHmaVerification() {
+  try {
+    const check = await api('POST', '/api/muse/hma/startup-check', {});
+    await refresh();
+    if (check && check.shouldPromptOnboarding && check.usable) {
+      const h = check.hma || {};
+      const licDesc = h.walletKeyMasked ? `(${h.licenseType || 'active'} · ${h.walletKeyMasked})` : `(${h.licenseType || 'active'})`;
+      $('#hmaOnboardLicenseTag').textContent = licDesc;
+      $('#hmaOnboardCheckbox').checked = true;
+      $('#hmaOnboardingModal').classList.add('open');
+    }
+  } catch {}
+})();
+</script>
+</body>
+</html>

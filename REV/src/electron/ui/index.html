@@ -1114,6 +1114,34 @@
     </div>
   </div>
 
+  <!-- One-Time HMA VPN + License Startup Onboarding Prompt -->
+  <div class="yt-mcp-backdrop" id="revHmaOnboardingModal" style="z-index:9999;">
+    <div class="yt-mcp-modal" style="width:500px;max-width:92vw;">
+      <div class="yt-mcp-row">
+        <strong style="font-size:14px;">&#127809; Phát hiện HMA VPN có bản quyền trên máy</strong>
+      </div>
+      <div style="font-size:12.5px;color:#d4d4d8;line-height:1.55;">
+        REV 2 vừa kiểm tra máy của bạn và phát hiện đã cài <b>HMA VPN</b> với <b>License hợp lệ</b>
+        <span id="revHmaLicenseBadge" style="color:#4ade80;font-weight:600;"></span>.<br/>
+        Bạn có muốn dùng <b>HMA Canada</b> để tự động Fallback khi hết hoặc thiếu Proxy không?
+      </div>
+      <label style="display:flex;align-items:flex-start;gap:8px;padding:10px 12px;border-radius:8px;background:#18181b;border:1px solid #27272a;cursor:pointer;font-size:12.5px;color:#f4f4f5;">
+        <input type="checkbox" id="revHmaUseCheckbox" checked style="margin-top:3px;" />
+        <div>
+          <div style="font-weight:600;">Dùng HMA Canada làm mạng dự phòng (Fallback) khi thiếu/hết Proxy</div>
+          <div style="font-size:11.5px;color:#a1a1aa;margin-top:4px;line-height:1.45;">
+            • Không dồn quá 2 TK vào 1 proxy sống; tự tắt HMA khi chạy Proxy và tự ngắt HMA khi xong việc.<br/>
+            • Bảng này <b>chỉ hỏi 1 lần duy nhất</b> (có thể bật/tắt lại trong Cài đặt). Nếu sau này gỡ HMA hoặc mất License, app sẽ tự kiểm tra lại mỗi lần mở và tự tắt.
+          </div>
+        </div>
+      </label>
+      <div class="yt-mcp-row" style="justify-content:flex-end;gap:8px;margin-top:4px;">
+        <button class="yt-mode-btn" id="revHmaDeclineBtn" type="button">Không dùng</button>
+        <button class="yt-mode-btn active" id="revHmaConfirmBtn" type="button">&#127809; Xác nhận &amp; Lưu</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Dedicated Muse Studio Mode Topbar (hides tab bar & address bar) -->
   <div class="yt-mode-header muse-mode-header" id="museModeHeader">
     <div class="yt-mode-brand">
@@ -1182,7 +1210,7 @@
       <div style="height:1px; background:#27272a;"></div>
 
       <div class="yt-update-card">
-        <span class="yt-update-badge" id="ytUpdateStatus">Phiên bản: v2.0.18</span>
+        <span class="yt-update-badge" id="ytUpdateStatus">Phiên bản: v2.0.21</span>
         <div style="display:flex; align-items:center; gap:6px;">
           <button class="yt-update-btn" id="ytCheckUpdateBtn">&#8635; Kiểm tra cập nhật</button>
           <button class="yt-update-install-btn" id="ytInstallUpdateBtn">&#8595; Tải &amp; Cài</button>
