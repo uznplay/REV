@@ -42,6 +42,7 @@ class MuseEngine extends EventEmitter {
     this.queue = [];
     this.running = new Map();
     this.runningByAccount = {};
+    this.lastActivityByAccount = {};
     this.cursor = 0;
     this._loopTimer = null;
     this._reapTimer = null;
@@ -564,6 +565,8 @@ class MuseEngine extends EventEmitter {
               },
             });
             if (res.ok) {
+              // Seed anti-rapid-fire cooldown right after login so the engine NEVER fires a video prompt 0.2s after OTP login!
+              this.lastActivityByAccount[acc.id] = Date.now();
               item.status = 'done';
               item.step = res.alreadyLoggedIn ? 'Đã đăng nhập sẵn' : 'Thành công';
               this._batchLogin.succeeded += 1;
@@ -974,12 +977,14 @@ class MuseEngine extends EventEmitter {
       const settings = this.store.getSettings();
       const maxTotal = Math.max(1, Number(settings.total_threads) || 4);
       const maxAccs = Math.max(1, Number(settings.concurrent_accounts) || 2);
+      const minAccountGapMs = Math.max(0, Number(settings.min_account_gap_seconds ?? 25)) * 1000;
       const hmaEnabled = this.store.isHmaAvailable();
       const accounts = this.store.listAccounts();
 
       let scanLimit = this.queue.length;
       let launchedThisTick = 0;
-      while (this.queue.length > 0 && this.running.size < maxTotal && scanLimit > 0 && launchedThisTick < 3) {
+      // Launch at most 1 new task per dispatch tick (anti-rapid-fire smooth pacing!)
+      while (this.queue.length > 0 && this.running.size < maxTotal && scanLimit > 0 && launchedThisTick < 1) {
         scanLimit -= 1;
         const taskId = this.queue[0];
         const task = this.store.getTask(taskId);
@@ -1007,6 +1012,8 @@ class MuseEngine extends EventEmitter {
           const pickRes = pickNextAccount({
             accounts: proxyPool,
             runningByAccount: this.runningByAccount,
+            lastActivityByAccount: this.lastActivityByAccount,
+            minAccountGapMs,
             taskType: task.type,
             quotaStopPercent: Number(settings.quota_stop_percent) || 95,
             mode: settings.schedule_mode || 'rotate',
@@ -1035,6 +1042,8 @@ class MuseEngine extends EventEmitter {
             const pickHma = pickNextAccount({
               accounts: hmaPool,
               runningByAccount: this.runningByAccount,
+              lastActivityByAccount: this.lastActivityByAccount,
+              minAccountGapMs,
               taskType: task.type,
               quotaStopPercent: Number(settings.quota_stop_percent) || 95,
               mode: settings.schedule_mode || 'rotate',
@@ -1121,6 +1130,7 @@ class MuseEngine extends EventEmitter {
     const job = { accountId: account.id, netMode, aborted: false };
     this.running.set(task.id, job);
     this.runningByAccount[account.id] = (this.runningByAccount[account.id] || 0) + 1;
+    this.lastActivityByAccount[account.id] = Date.now();
 
     this.store.updateTask(task.id, {
       status: 'running',
@@ -1240,6 +1250,7 @@ class MuseEngine extends EventEmitter {
       .finally(() => {
         this.running.delete(task.id);
         this.runningByAccount[account.id] = Math.max(0, (this.runningByAccount[account.id] || 1) - 1);
+        this.lastActivityByAccount[account.id] = Date.now();
         // Auto-disconnect HMA as soon as the queue finishes draining so the PC can run proxies freely
         if (
           this.running.size === 0 &&

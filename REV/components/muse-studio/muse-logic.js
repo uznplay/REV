@@ -46,11 +46,12 @@ const DEFAULT_SETTINGS = {
   output_dir: '',
   image_format: 'png', // png | jpg | original
   subfolder_by_project: true,
-  image_timeout: 150,
-  video_timeout: 210,
+  image_timeout: 180,
+  video_timeout: 420,
   retry_count: 1,
-  nudge_count: 1,
-  delay_between_tasks: 8,
+  nudge_count: 0, // Mặc định 0: tránh tự spam prompt nhắc lại gây đốt quota video trên Muse
+  delay_between_tasks: 12,
+  min_account_gap_seconds: 25, // Giãn cách tối thiểu giữa 2 task trên CÙNG 1 TK để chống hourly/daily limit
   quota_stop_percent: 95,
   video_keyframe: 'off', // off | auto | always
   auto_approve: true,
@@ -191,10 +192,13 @@ function loadSelectors(overrideRaw) {
 function classifyReply(text) {
   const t = String(text || '').trim().toLowerCase();
   if (!t) return 'empty';
-  if (/(weekly\s+(?:video|image)?\s*(?:generation\s+|rate\s+)*limit|video_daily_budget_exhausted|hard\s+(?:video|image)?\s*limit|for\s+the\s+last\s+7\s+days|7[-\s]*day\s+(?:video|image)?\s*(?:generation\s+|rate\s+)*limit|next\s+week|giới hạn.*hàng tuần|đạt giới hạn.*tuần|giới hạn tuần|hết lượt tuần)/.test(t)) {
+  if (/(weekly\s+(?:video|image)?\s*(?:generation\s+|rate\s+)*limit|hard\s+(?:video|image)?\s*limit|for\s+the\s+last\s+7\s+days|7[-\s]*day\s+(?:video|image)?\s*(?:generation\s+|rate\s+)*limit|next\s+week|giới hạn.*hàng tuần|đạt giới hạn.*tuần|giới hạn tuần|hết lượt tuần)/.test(t)) {
     return 'weekly_limit';
   }
-  if (/(hourly\s+(?:video|image)?\s*(?:generation\s+|rate\s+)*limit|video\s+rate\s+limit|rate\s+limit|too many requests|limit is still in effect|as soon as (?:the )?limit resets|when (?:the )?limit resets|blocking generation|until it resets|reached your limit|out of credits|quota exceeded|daily limit|usage limit|limit reached|too many images|too many videos|you've hit the limit|come back tomorrow|try again tomorrow|hết lượt|hết hạn mức|đạt giới hạn|quá giới hạn|quay lại vào ngày mai)/.test(t)) {
+  if (/(video_daily_budget_exhausted|daily\s+(?:video|image)?\s*(?:generation\s+|budget\s+|usage\s+)*limit|come back tomorrow|try again tomorrow|giới hạn.*(?:hàng\s+)?ngày|hết lượt (?:hôm nay|ngày)|quay lại vào ngày mai)/.test(t)) {
+    return 'daily_limit';
+  }
+  if (/(hourly\s+(?:video|image)?\s*(?:generation\s+|rate\s+)*limit|video\s+rate\s+limit|rate\s+limit|too many requests|limit is still in effect|as soon as (?:the )?limit resets|when (?:the )?limit resets|blocking generation|until it resets|reached your limit|out of credits|quota exceeded|usage limit|limit reached|too many images|too many videos|you've hit the limit|hết lượt|hết hạn mức|đạt giới hạn|quá giới hạn)/.test(t)) {
     return 'quota';
   }
   if (/(isn't available in (your|this account's)|not available in (your|this account's) (country|region)|can't generate videos? yet|video generation (is not|isn't) supported|feature isn't available|chưa hỗ trợ (ở|tại) khu vực|không khả dụng tại)/.test(t)) {

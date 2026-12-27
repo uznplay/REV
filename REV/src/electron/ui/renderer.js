@@ -1228,17 +1228,33 @@ chooseRevBrowser.addEventListener('click', () => setAppMode('browser'));
   const closeHmaModal = async () => {
     if (!hmaModal) return;
     hmaModal.classList.remove('open');
-    try { await window.revBrowser?.setTabsHidden?.(false); } catch {}
+    const inLauncher =
+      currentAppMode === 'launcher' ||
+      (revSplitLauncher && !revSplitLauncher.classList.contains('hidden'));
+    if (!inLauncher) {
+      try { await window.revBrowser?.setTabsHidden?.(false); } catch {}
+    } else {
+      try { await window.revBrowser?.setTabsHidden?.(true); } catch {}
+    }
   };
 
   const submitRevHmaChoice = async (enabled) => {
+    if (hmaConfirmBtn) hmaConfirmBtn.disabled = true;
+    if (hmaDeclineBtn) hmaDeclineBtn.disabled = true;
     try {
-      await fetch('http://127.0.0.1:9334/api/muse/hma/onboarding', {
+      const res = await fetch('http://127.0.0.1:9334/api/muse/hma/onboarding', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled: Boolean(enabled) }),
       });
-    } catch {}
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.ok === false) {
+        if (data.error) alert(data.error);
+      }
+    } catch {} finally {
+      if (hmaConfirmBtn) hmaConfirmBtn.disabled = false;
+      if (hmaDeclineBtn) hmaDeclineBtn.disabled = false;
+    }
     await closeHmaModal();
   };
 

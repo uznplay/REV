@@ -143,13 +143,14 @@ function registerMuseToolsWithBackend(server, backend, z) {
 
   server.tool(
     'muse_browser_control',
-    'Directly control or inspect any Muse account isolated Electron BrowserWindow (navigate, inspect DOM/inputs/buttons, eval JS, or take screenshot) to test and debug Muse live.',
+    'Directly control or inspect any Muse account isolated Electron BrowserWindow (navigate, inspect DOM/inputs/buttons, eval JS, screenshot, console_logs, or clear_console) to test and debug Muse live.',
     {
       accountId: z.string().describe('Target Muse account ID (get via muse_accounts_manage)'),
-      action: z.enum(['inspect', 'navigate', 'eval', 'screenshot']).default('inspect'),
+      action: z.enum(['inspect', 'navigate', 'eval', 'screenshot', 'console_logs', 'clear_console']).default('inspect'),
       url: z.string().optional().describe('URL for action="navigate"'),
       expression: z.string().optional().describe('JavaScript body for action="eval" (use `return ...`)'),
       visible: z.boolean().optional().describe('Show the account window while executing'),
+      limit: z.number().int().min(1).max(200).optional().describe('Max console log entries for action="console_logs"'),
     },
     async (args) => imageOrTextResult(await backend.browserControl(args))
   );
@@ -262,10 +263,10 @@ function registerMuseMcpTools(server, { store, engine, z: injectedZ }) {
       if (action === 'stop') return { ok: true, ...engine.stopBatchLogin() };
       return engine.startBatchLogin(parseBatchLoginLines(raw || ''), { concurrency });
     },
-    browserControl: async ({ accountId, action, url, expression, visible }) => {
+    browserControl: async ({ accountId, action, url, expression, visible, limit }) => {
       const acc = store.getAccount(accountId);
       if (!acc) return { ok: false, error: 'Account not found' };
-      return engine.driver.browserControl(acc, { action, url, expression, visible });
+      return engine.driver.browserControl(acc, { action, url, expression, visible, limit });
     },
     proxies: async ({ action, raw }) => {
       if (action === 'list') return { ok: true, proxies: store.listProxies().map(({ password, ...r }) => r) };
@@ -348,8 +349,8 @@ function registerMuseProxyMcpTools(server, { baseUrl = 'http://127.0.0.1:9334', 
       if (action === 'stop') return req('POST', '/api/muse/accounts/batch-login/stop');
       return req('POST', '/api/muse/accounts/batch-login', { raw, concurrency });
     },
-    browserControl: ({ accountId, action, url, expression, visible }) =>
-      req('POST', `/api/muse/accounts/${encodeURIComponent(accountId)}/browser`, { action, url, expression, visible }),
+    browserControl: ({ accountId, action, url, expression, visible, limit }) =>
+      req('POST', `/api/muse/accounts/${encodeURIComponent(accountId)}/browser`, { action, url, expression, visible, limit }),
     proxies: ({ action, raw }) => {
       if (action === 'list') return req('GET', '/api/muse/proxies');
       if (action === 'add') return req('POST', '/api/muse/proxies', { raw });

@@ -75,6 +75,12 @@ class MuseBrowserDriver {
     this.holdWatchers = new Map();
     /** @type {Map<number, { vids: string[], imgs: string[] }>} */
     this._netMediaByWcId = new Map();
+    /** @type {Map<string, Array<{ ts: string, slotId: string, level: string, message: string, sourceId: string, line: number }>>} */
+    this._consoleLogsByAccount = new Map();
+    /** @type {Map<string, Set<string>>} */
+    this._seenMediaKeysByAccount = new Map();
+    /** @type {Map<string, Set<string>>} */
+    this._seenMediaHashesByAccount = new Map();
     /** @type {WeakMap<object, { username: string, password: string }>} */
     this._proxyCredsBySes = new WeakMap();
     this._appLoginHooked = false;
@@ -170,13 +176,14 @@ class MuseBrowserDriver {
 
     const isOffscreen = vis === 'offscreen' && !held;
     const winOpts = {
-      width: isOffscreen ? 800 : 1280,
-      height: isOffscreen ? 600 : 860,
+      width: 1280,
+      height: 860,
       show: vis === 'visible' || held,
       frame: true,
       minimizable: true,
       maximizable: true,
       closable: true,
+      skipTaskbar: isOffscreen,
       title: `Muse — ${account.name}`,
       backgroundColor: '#0b0f17',
       webPreferences: {
@@ -196,6 +203,11 @@ class MuseBrowserDriver {
     const win = new electron.BrowserWindow(winOpts);
     win.setMenuBarVisibility(false);
     win.webContents.setAudioMuted(true);
+    if (isOffscreen) {
+      // Keep window rendered offscreen via showInactive() so Chromium computes full layout
+      // (avoiding getBoundingClientRect()={0,0,0,0} / offsetParent=null bugs on React/Tailwind buttons!)
+      try { win.setSkipTaskbar(true); win.showInactive(); } catch {}
+    }
     // Pressing X hides the slot window back to background instead of destroying the live BrowserWindow!
     win.on('close', (e) => {
       if (!win.__forceClose) {
@@ -229,6 +241,8 @@ class MuseBrowserDriver {
           const len = Number(details.responseHeaders?.['content-length'] || details.responseHeaders?.['Content-Length'] || 0);
           const isVideo = ct.includes('video/mp4') || ct.includes('video/webm') || /\.mp4(\?|$)/i.test(u);
           const isLargeImage = ct.startsWith('image/') && !ct.includes('svg') && len >= 120000;
+          // Ignore tiny UI/mascot video blobs (< 50KB) when Content-Length header is present
+          if (isVideo && len > 0 && len < 50000) return;
           if (!isVideo && !isLargeImage) return;
           let bucket = this._netMediaByWcId.get(details.webContentsId);
           if (!bucket) {
@@ -257,6 +271,23 @@ class MuseBrowserDriver {
       held: Boolean(held),
       proxyId: effectiveProxyKey,
     };
+
+    // Capture per-account browser console logs so MCP agents can debug live Muse slots
+    win.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+      const accKey = String(account.id);
+      if (!this._consoleLogsByAccount.has(accKey)) this._consoleLogsByAccount.set(accKey, []);
+      const bucket = this._consoleLogsByAccount.get(accKey);
+      const lvlName = ['verbose', 'info', 'warn', 'error'][Number(level)] || String(level);
+      bucket.push({
+        ts: new Date().toISOString(),
+        slotId: slot.slotId,
+        level: lvlName,
+        message: String(message || '').slice(0, 600),
+        sourceId: String(sourceId || '').slice(0, 200),
+        line: Number(line) || 0,
+      });
+      if (bucket.length > 200) bucket.splice(0, bucket.length - 200);
+    });
 
     const pool = this._getPool(account.id);
     pool.push(slot);
@@ -320,10 +351,17 @@ class MuseBrowserDriver {
   _applyVisibility(win, vis, held = false) {
     if (!win || win.isDestroyed()) return;
     if (vis === 'visible' || held) {
+      try { win.setSkipTaskbar(false); } catch {}
       const [x, y] = win.getPosition();
       if (x < -1000 || y < -1000) win.center();
       win.show();
       win.focus();
+    } else if (vis === 'offscreen') {
+      try {
+        win.setSkipTaskbar(true);
+        win.setPosition(-3200, -3200);
+        win.showInactive();
+      } catch {}
     } else {
       win.hide();
     }
@@ -435,6 +473,36 @@ class MuseBrowserDriver {
     return win.webContents.executeJavaScript(js, true);
   }
 
+  async _ensureLayoutPainted(win, selector = null) {
+    if (!win || win.isDestroyed()) return false;
+    for (let i = 0; i < 16; i += 1) {
+      const ok = await this._eval(
+        win,
+        `(() => {
+          const sel = ${JSON.stringify(selector)};
+          const list = sel ? [...document.querySelectorAll(sel)] : [...document.querySelectorAll('textarea, [contenteditable="true"], button')];
+          return list.some((el) => {
+            const r = el.getBoundingClientRect();
+            return r.width > 0 && r.height > 0;
+          });
+        })()`
+      ).catch(() => false);
+      if (ok) return true;
+      if (i === 1 || i === 4) {
+        try {
+          const [x, y] = win.getPosition();
+          if (x < -1000 || y < -1000) {
+            win.setSkipTaskbar(true);
+            win.setBounds({ x: -3200, y: -3200, width: 1280, height: 860 });
+            win.showInactive();
+          }
+        } catch {}
+      }
+      await sleep(500);
+    }
+    return false;
+  }
+
   async _gotoMuse(win, appUrl = DEFAULT_APP_URL) {
     const target = isMuseOrigin(appUrl, appUrl) ? appUrl : DEFAULT_APP_URL;
     await win.loadURL(target);
@@ -443,6 +511,7 @@ class MuseBrowserDriver {
     if (isAccountDetour(cur)) {
       return { ok: false, detour: detourWhere(cur), url: cur };
     }
+    await this._ensureLayoutPainted(win, 'textarea, [contenteditable="true"]');
     return { ok: true, url: cur };
   }
 
@@ -1257,7 +1326,24 @@ class MuseBrowserDriver {
     }
   }
 
-  async browserControl(account, { action, url, expression, visible = false } = {}) {
+  getConsoleLogs(accountId, limit = 100) {
+    const bucket = this._consoleLogsByAccount.get(String(accountId)) || [];
+    const max = Math.max(1, Math.min(200, Number(limit) || 100));
+    return bucket.slice(-max);
+  }
+
+  clearConsoleLogs(accountId) {
+    this._consoleLogsByAccount.delete(String(accountId));
+  }
+
+  async browserControl(account, { action, url, expression, visible = false, limit = 100 } = {}) {
+    if (action === 'console_logs') {
+      return { ok: true, accountId: account.id, logs: this.getConsoleLogs(account.id, limit) };
+    }
+    if (action === 'clear_console') {
+      this.clearConsoleLogs(account.id);
+      return { ok: true, accountId: account.id, cleared: true };
+    }
     const pool = this._getPool(account.id);
     const readOnly = action === 'inspect' || action === 'eval' || action === 'screenshot';
     const existing = readOnly ? pool.find((s) => s.win && !s.win.isDestroyed()) : null;
@@ -1449,12 +1535,53 @@ class MuseBrowserDriver {
     }
   }
 
+  async _dismissPopups(win) {
+    // Dismiss layered welcome/promo dialogs on fresh Muse accounts (e.g. "Walmart/Expedia/Shop Pay"
+    // connectors announcement modal & "Tải ứng dụng xuống" banner) that block focus/clicks!
+    let totalClosed = 0;
+    for (let round = 0; round < 3; round += 1) {
+      const closedCount = await this._eval(
+        win,
+        `(() => {
+          let closed = 0;
+          const closeBtns = [...document.querySelectorAll('button[aria-label="Đóng"], button[aria-label="Close"], button[aria-label="Dismiss"]')];
+          for (const b of closeBtns) {
+            if (b.disabled) continue;
+            const r = b.getBoundingClientRect();
+            if (r.width === 0 || r.height === 0) continue;
+            const tid = b.getAttribute('data-testid') || '';
+            if (tid === 'hatch-status-panel-close') continue;
+            b.click();
+            closed += 1;
+          }
+          const hasPromo = Boolean(document.querySelector('[data-testid="connector-announcement-row"]'));
+          return { closed, hasPromo };
+        })()`
+      ).catch(() => ({ closed: 0, hasPromo: false }));
+      totalClosed += Number(closedCount?.closed || 0);
+      if (closedCount?.closed > 0 || closedCount?.hasPromo) {
+        if (closedCount?.hasPromo && closedCount?.closed === 0) {
+          win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+          win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+        }
+        await sleep(500);
+        continue;
+      }
+      break;
+    }
+    return totalClosed;
+  }
+
   async _sendPrompt(win, selectors, promptText) {
+    await this._dismissPopups(win);
+    await this._ensureLayoutPainted(win, selectors.composer);
     const ok = await this._eval(
       win,
       `(() => {
-        const el = document.querySelector(${JSON.stringify(selectors.composer)});
+        const cands = [...document.querySelectorAll(${JSON.stringify(selectors.composer)})];
+        const el = cands.find((c) => { const r = c.getBoundingClientRect(); return r.width > 0 && r.height > 0; }) || cands[0] || null;
         if (!el) return false;
+        try { el.click(); } catch {}
         el.focus();
         const text = ${JSON.stringify(promptText)};
         if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
@@ -1474,67 +1601,123 @@ class MuseBrowserDriver {
     if (!ok) {
       throw new Error(`Không tìm thấy ô nhập prompt (${selectors.composer}).`);
     }
-    await sleep(350);
+    await sleep(500);
+    // Double-send protection: wait generously after clicking Send so slow React/Lexical updates
+    // NEVER trigger a duplicate Return keypress (which burns 2x video quota + causes rapid-fire!)
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const sentOrCleared = await this._eval(
+      const actionResult = await this._eval(
         win,
         `(() => {
           const el = document.querySelector(${JSON.stringify(selectors.composer)});
           if (!el) return 'no_composer';
           const curVal = String(el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' ? el.value : (el.innerText || el.textContent || '')).trim();
           if (!curVal) return 'cleared';
+          const stopBtn = document.querySelector(${JSON.stringify(selectors.stopButton)});
+          if (stopBtn && stopBtn.offsetParent !== null && !stopBtn.disabled) return 'generating';
 
+          const badBtnRe = /mic|voice|giọng nói|record|attach|add|plus|upload|micro|ghi âm|thêm|đính kèm|đóng|close|thư viện|library|tìm kiếm|search|cài đặt|settings|gọi|call|trả lời|reply|tải ứng dụng|download|lời mời|invite|mời|cảm xúc|react|lựa chọn khác|more|lướt xem|browse/i;
           const compRect = el.getBoundingClientRect();
-          const btns = [...document.querySelectorAll(${JSON.stringify(selectors.sendButton)})]
-            .filter((b) => !b.disabled && b.offsetParent !== null);
-          let btn = btns[btns.length - 1] || null;
-          if (!btn) {
-            // Geometric fallback: find rightmost button on the same row as the composer (blue send arrow)
-            const allBtns = [...document.querySelectorAll('button, [role="button"]')].filter((b) => {
-              if (b.disabled || b.offsetParent === null) return false;
-              const lbl = (b.getAttribute('aria-label') || b.getAttribute('data-testid') || '').toLowerCase();
-              if (/mic|voice|record|attach|add|plus|upload|micro|ghi âm|thêm/.test(lbl)) return false;
+          const compCy = compRect.top + compRect.height / 2;
+
+          // 1) Explicit Send / Gửi aria-label or data-testid button (never blind button[type="submit"]!)
+          let btn = [...document.querySelectorAll('button[aria-label*="Send" i], button[aria-label*="Gửi" i], [data-testid*="send" i]')]
+            .filter((b) => {
+              if (b.disabled) return false;
+              const meta = [b.getAttribute('aria-label') || '', b.getAttribute('data-testid') || '', b.innerText || ''].join(' ');
+              if (badBtnRe.test(meta)) return false;
               const r = b.getBoundingClientRect();
+              return b.offsetParent !== null || (r.width > 0 && r.height > 0);
+            })
+            .pop() || null;
+
+          // 2) Geometric fallback: rightmost small icon button on the EXACT same row as the composer
+          if (!btn && compRect.width > 0) {
+            const allBtns = [...document.querySelectorAll('button, [role="button"]')].filter((b) => {
+              if (b.disabled) return false;
+              const meta = [b.getAttribute('aria-label') || '', b.getAttribute('data-testid') || '', b.innerText || ''].join(' ');
+              if (badBtnRe.test(meta)) return false;
+              const r = b.getBoundingClientRect();
+              const cy = r.top + r.height / 2;
               return r.width >= 20 && r.width <= 64 && r.height >= 20 && r.height <= 64
-                && r.left >= compRect.right - 80 && Math.abs((r.top + r.height / 2) - (compRect.top + compRect.height / 2)) < 60;
+                && r.left >= compRect.right - 20 && Math.abs(cy - compCy) < 42;
             });
             allBtns.sort((a, b) => b.getBoundingClientRect().left - a.getBoundingClientRect().left);
             btn = allBtns[0] || null;
           }
+
           if (btn) {
             btn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse' }));
             btn.click();
             return 'clicked_btn';
           }
           el.focus();
-          el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
-          return 'dispatched_enter';
+          return 'no_send_btn';
         })()`
       ).catch(() => 'error');
 
-      if (sentOrCleared === 'cleared') break;
-      await sleep(500);
+      if (actionResult !== 'cleared' && actionResult !== 'generating') {
+        const stillHasText = await this._eval(
+          win,
+          `(() => {
+            const cands = [...document.querySelectorAll(${JSON.stringify(selectors.composer)})];
+            const el = cands.find((c) => { const r = c.getBoundingClientRect(); return r.width > 0 && r.height > 0; }) || cands[0] || null;
+            if (!el) return false;
+            return String(el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' ? el.value : (el.innerText || el.textContent || '')).trim().length > 0;
+          })()`
+        ).catch(() => true);
+        if (stillHasText && attempt >= 1) {
+          this.log('warn', `[sendPrompt diag attempt=${attempt} action=${actionResult}] stillHasText=true`);
+        }
+      }
 
-      const stillHasText = await this._eval(
-        win,
-        `(() => {
-          const el = document.querySelector(${JSON.stringify(selectors.composer)});
-          if (!el) return false;
-          const v = String(el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' ? el.value : (el.innerText || el.textContent || '')).trim();
-          return v.length > 0;
-        })()`
-      ).catch(() => false);
-
-      if (!stillHasText) break;
-      if (attempt === 1) {
+      if (actionResult === 'cleared' || actionResult === 'generating') break;
+      if (actionResult === 'no_send_btn') {
+        await this._eval(win, `document.querySelector(${JSON.stringify(selectors.composer)})?.focus()`).catch(() => {});
         win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
         win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
-        await sleep(500);
+      }
+      // Give the UI up to 1.8s (3 polls x 600ms) to clear the composer or show Stop button before retrying!
+      let accepted = false;
+      for (let w = 0; w < 3; w += 1) {
+        await sleep(600);
+        const stateNow = await this._eval(
+          win,
+          `(() => {
+            const stopBtn = document.querySelector(${JSON.stringify(selectors.stopButton)});
+            if (stopBtn && stopBtn.offsetParent !== null && !stopBtn.disabled) return 'generating';
+            const el = document.querySelector(${JSON.stringify(selectors.composer)});
+            if (!el) return 'cleared';
+            const v = String(el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' ? el.value : (el.innerText || el.textContent || '')).trim();
+            return v.length === 0 ? 'cleared' : 'pending';
+          })()`
+        ).catch(() => 'pending');
+        if (stateNow === 'cleared' || stateNow === 'generating') {
+          accepted = true;
+          break;
+        }
+      }
+      if (accepted) break;
+      if (attempt === 1) {
+        await this._dismissPopups(win);
+        await this._eval(win, `document.querySelector(${JSON.stringify(selectors.composer)})?.focus()`).catch(() => {});
+        win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+        win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+        await sleep(900);
+        const clearedAfterEnter = await this._eval(
+          win,
+          `(() => {
+            const el = document.querySelector(${JSON.stringify(selectors.composer)});
+            if (!el) return true;
+            const v = String(el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' ? el.value : (el.innerText || el.textContent || '')).trim();
+            return v.length === 0;
+          })()`
+        ).catch(() => false);
+        if (clearedAfterEnter) break;
       } else if (attempt === 2) {
         throw new Error('Không thể gửi prompt tới Muse — nút Gửi không phản hồi (prompt vẫn còn trong ô nhập).');
       }
     }
-    await sleep(600);
+    await sleep(500);
   }
 
   async _snapshotMedia(win, selectors) {
@@ -1598,13 +1781,17 @@ class MuseBrowserDriver {
           })
           .map(({ src }) => src);
 
-        // Also detect Muse video cards that render as official presentation video cards OR a thumbnail + "0:08" duration badge
+        // Scope strictly to actual video card wrappers (never count plain timestamps like "12:30" inside text!)
         const presentationCards = [...document.querySelectorAll('[data-testid="hatch-chat-attachment-presentation-video"]')].filter((el) => inChatColumn(el)).length;
-        const durationBadges = [...document.querySelectorAll('*')].filter((el) => {
+        const durationBadges = [...document.querySelectorAll('button *, [role="button"] *, a *')].filter((el) => {
           if (el.children.length !== 0) return false;
           const t = String(el.innerText || '').trim();
-          if (!/^\\d{1,2}:\\d{2}$/.test(t)) return false;
-          return inChatColumn(el);
+          if (!/^0?:\d{2}$|^\d:\d{2}$/.test(t)) return false;
+          const card = el.closest('button, [role="button"], a');
+          if (!card || !inChatColumn(card)) return false;
+          // Must accompany an image/video thumbnail or preview wrapper inside the same clickable card
+          if (!card.querySelector('img, video, canvas, svg')) return false;
+          return true;
         }).length;
         const videoCardCount = Math.max(presentationCards, durationBadges);
 
@@ -1622,9 +1809,13 @@ class MuseBrowserDriver {
           .filter(Boolean);
         const stopBtn = document.querySelector(${JSON.stringify(selectors.stopButton)});
         const isGenerating = Boolean(stopBtn && stopBtn.offsetParent !== null && !stopBtn.disabled);
-        // Count "Interrupted" / "Failed" task markers in right-hand status panel or page
+        // Scope "Interrupted" markers strictly inside the chat column so stale right-panel history NEVER false-fails!
         const interruptedCount = [...document.querySelectorAll('div, span, p')]
-          .filter((el) => el.children.length === 0 && /^(Interrupted|Đã bị gián đoạn|Task failed)$/i.test(String(el.innerText || '').trim()))
+          .filter((el) => {
+            if (el.children.length !== 0) return false;
+            if (!inChatColumn(el)) return false;
+            return /^(Interrupted|Đã bị gián đoạn|Task failed)$/i.test(String(el.innerText || '').trim());
+          })
           .length;
         return {
           imgs: [...new Set(imgs)],
@@ -1863,14 +2054,15 @@ class MuseBrowserDriver {
   _throwQuotaOrLimit(account, kind, rawText) {
     const now = Date.now();
     const isWeekly = kind === 'weekly_limit';
-    const isHourly = !isWeekly && /hourly/i.test(String(rawText || ''));
+    const isDaily = kind === 'daily_limit';
+    const isHourly = !isWeekly && !isDaily && (/hourly|rate\s*limit|too many requests|slow down/i.test(String(rawText || '')));
     const waitMs = isWeekly
       ? 7 * 24 * 60 * 60 * 1000
-      : (isHourly ? 60 * 60 * 1000 : 12 * 60 * 60 * 1000);
+      : (isDaily ? 24 * 60 * 60 * 1000 : (isHourly ? 65 * 60 * 1000 : 12 * 60 * 60 * 1000));
     const until = new Date(now + waitMs);
     const label = isWeekly
       ? 'Weekly limit (nghỉ 7 ngày)'
-      : (isHourly ? 'Hourly limit (nghỉ 60p)' : 'Hết hạn mức');
+      : (isDaily ? 'Daily limit (nghỉ 24h)' : (isHourly ? 'Hourly limit (nghỉ 65p)' : 'Hết hạn mức'));
     this.store.updateAccount(account.id, {
       quota_exhausted: !isHourly,
       quota_percent: isHourly ? (account.quota_percent || 0) : 100,
@@ -1881,7 +2073,7 @@ class MuseBrowserDriver {
       cooldown_reason: label,
     });
     const err = new Error(`Tài khoản hết hạn mức (${label}): ${String(rawText || '').slice(0, 140)}`);
-    err.code = 'QUOTA_EXHAUSTED';
+    err.code = isWeekly ? 'WEEKLY_LIMIT' : (isDaily ? 'DAILY_LIMIT' : (isHourly ? 'HOURLY_LIMIT' : 'QUOTA_EXHAUSTED'));
     err.failover = true;
     throw err;
   }
@@ -1921,7 +2113,7 @@ class MuseBrowserDriver {
     const selectors = loadSelectors(settings.selectors);
     const wantVideo = step !== 'keyframe' && task.type === 'video';
     const timeoutSec = wantVideo ? Number(settings.video_timeout || 420) : Number(settings.image_timeout || 180);
-    const maxNudges = Math.max(0, Number(settings.nudge_count ?? 2));
+    const maxNudges = Math.max(0, Number(settings.nudge_count ?? 0));
     const maxItems = wantVideo ? 1 : Math.min(4, Math.max(1, Number(task.count) || 1));
 
     const slot = await this.acquireSlot(account, { visible: false });
@@ -1944,6 +2136,7 @@ class MuseBrowserDriver {
       }
 
       const openSideChat = async () => {
+        await this._dismissPopups(win);
         const chatSwitched = await this._eval(
           win,
           `(() => {
@@ -1997,6 +2190,25 @@ class MuseBrowserDriver {
       }
       const seenImgs = new Set(before.imgs);
       const seenVids = new Set(before.vids);
+      const accMediaKey = String(account.id);
+      if (!this._seenMediaKeysByAccount.has(accMediaKey)) this._seenMediaKeysByAccount.set(accMediaKey, new Set());
+      if (!this._seenMediaHashesByAccount.has(accMediaKey)) this._seenMediaHashesByAccount.set(accMediaKey, new Set());
+      const accSeenKeys = this._seenMediaKeysByAccount.get(accMediaKey);
+      const accSeenHashes = this._seenMediaHashesByAccount.get(accMediaKey);
+      const normMediaKey = (u) => {
+        try {
+          const parsed = new URL(String(u || ''));
+          return parsed.origin + parsed.pathname;
+        } catch {
+          return String(u || '').split('?')[0];
+        }
+      };
+      const isFreshUrl = (u) => {
+        if (!u) return false;
+        if (seenImgs.has(u) || seenVids.has(u)) return false;
+        if (wantVideo && accSeenKeys.has(normMediaKey(u))) return false;
+        return true;
+      };
 
       if (refFiles.length) {
         currentStage = `3/5 Đính kèm ${refFiles.length} ảnh`;
@@ -2007,8 +2219,15 @@ class MuseBrowserDriver {
 
       currentStage = '4/5 Gửi prompt';
       onProgress?.(30, 'Đang gửi prompt tới Muse…');
-      // Small random jitter (300-1100ms) so 70-80 concurrent slots don't fire identically
-      await sleep(300 + Math.floor(Math.random() * 800));
+      // Capture pre-send baseline right before attaching / sending so fast outputs are NEVER swallowed into seenImgs/seenVids!
+      const preSendSnap = await this._snapshotMedia(win, selectors);
+      for (const u of preSendSnap.imgs) seenImgs.add(u);
+      for (const u of preSendSnap.vids) seenVids.add(u);
+      const beforeVideoCards = Math.max(Number(before.videoCardCount || 0), Number(preSendSnap.videoCardCount || 0));
+      const beforeMsgCount = Math.max(Number(before.msgCount || 0), Number(preSendSnap.msgCount || 0));
+
+      // Humanized jitter (900-2200ms) to avoid robotic synchronized bursts across accounts
+      await sleep(900 + Math.floor(Math.random() * 1300));
       // Reset per-tab network media sniffer right before sending prompt
       this._netMediaByWcId.set(win.webContents.id, { vids: [], imgs: [] });
       await this._sendPrompt(win, selectors, promptText);
@@ -2016,22 +2235,19 @@ class MuseBrowserDriver {
       currentStage = '5/5 Chờ Muse tạo & tải media';
       await sleep(900);
 
-      // Snapshot AFTER sending prompt & reference attachments so user-uploaded ref images are NEVER returned as output!
-      const postSend = await this._snapshotMedia(win, selectors);
-      for (const u of postSend.imgs) seenImgs.add(u);
-      for (const u of postSend.vids) seenVids.add(u);
-      const beforeVideoCards = Math.max(Number(before.videoCardCount || 0), Number(postSend.videoCardCount || 0));
-
+      // Only add images that belong to user-uploaded references (already excluded by inChatColumn);
+      // do NOT blindly swallow fast-rendered assistant media into seenImgs/seenVids!
       const threadUrl = win.webContents.getURL();
       this.store.recordThread(task.id, threadUrl, account.id);
       this.store.updateTask(task.id, { thread_url: threadUrl });
 
       let nudgesUsed = 0;
-      let lastHandledText = String(before.lastText || '').trim();
+      let lastHandledText = String(preSendSnap.lastText || '').trim();
       let lastObservedText = lastHandledText;
       let stableTextPolls = 0;
-      let lastAlertText = String(before.alertText || '').trim();
-      let lastInterruptedCount = Number(before.interruptedCount || 0);
+      let lastAlertText = String(preSendSnap.alertText || '').trim();
+      let lastInterruptedCount = Number(preSendSnap.interruptedCount || 0);
+      let sawWorkingAck = false;
       let lastTextAt = Date.now();
       const startedAt = Date.now();
       const deadline = startedAt + timeoutSec * 1000;
@@ -2063,14 +2279,24 @@ class MuseBrowserDriver {
 
         const snap = await this._snapshotMedia(win, selectors);
         let candidates = wantVideo
-          ? snap.vids.filter((u) => !seenVids.has(u))
+          ? snap.vids.filter((u) => isFreshUrl(u))
           : snap.imgs.filter((u) => !seenImgs.has(u));
 
-        // If Muse rendered a new video thumbnail card ("0:08" or presentation-video) without inline <video src>, click it to extract the real video URL!
-        const videoDoneReply = wantVideo && snap.lastText && /(here's your .*video|your .*video is ready|đây là video)/i.test(snap.lastText);
+        // ONLY treat reply text as a new completed video if the text ACTUALLY changed after sending our prompt!
+        // Prevents re-clicking an OLD video thumbnail card when side-chat switching stays on a prior chat.
+        const preTextTrim = String(preSendSnap.lastText || '').trim();
+        const curTextTrim = String(snap.lastText || '').trim();
+        const textIsNew = Boolean(curTextTrim && curTextTrim !== preTextTrim);
+        const videoDoneReply = wantVideo && textIsNew && !snap.isGenerating
+          && /(here's your .*video|your .*video is ready|đây là video|video của bạn đã sẵn sàng|đã tạo xong video|video đã hoàn tất)/i.test(curTextTrim);
         if (wantVideo && candidates.length === 0 && ((snap.videoCardCount || 0) > beforeVideoCards || videoDoneReply)) {
           onProgress?.(78, 'Phát hiện thẻ video mới — đang lấy link tải…');
-          candidates = await this._extractVideoFromNewestCard(win, selectors, seenVids);
+          const extracted = await this._extractVideoFromNewestCard(win, selectors, seenVids);
+          candidates = extracted.filter((u) => isFreshUrl(u));
+          if (extracted.length > 0 && candidates.length === 0) {
+            for (const u of extracted) seenVids.add(u);
+            this.log('warn', `[${account.name}] ${task.name}: Bỏ qua thẻ video cũ trùng URL từ task trước — tiếp tục chờ video mới.`);
+          }
         }
 
         // Network Sniffer fallback: catches real generated .mp4 or >=120KB image directly from network responses
@@ -2078,7 +2304,7 @@ class MuseBrowserDriver {
           const netBucket = this._netMediaByWcId.get(win.webContents.id);
           if (netBucket) {
             const netHits = wantVideo
-              ? netBucket.vids.filter((u) => !seenVids.has(u))
+              ? netBucket.vids.filter((u) => isFreshUrl(u))
               : netBucket.imgs.filter((u) => !seenImgs.has(u));
             if (netHits.length > 0) {
               candidates = netHits;
@@ -2090,7 +2316,7 @@ class MuseBrowserDriver {
           await this._waitIdle(win, selectors, 15000);
           const finalSnap = await this._snapshotMedia(win, selectors);
           const allNew = wantVideo
-            ? finalSnap.vids.filter((u) => !seenVids.has(u))
+            ? finalSnap.vids.filter((u) => isFreshUrl(u))
             : finalSnap.imgs.filter((u) => !seenImgs.has(u));
           let resolved = [...candidates, ...allNew];
           if (!wantVideo && resolved.length > 0) {
@@ -2098,6 +2324,9 @@ class MuseBrowserDriver {
           }
           for (const u of resolved) {
             if (!foundUrls.includes(u)) foundUrls.push(u);
+          }
+          if (wantVideo && foundUrls.length > 0) {
+            // Check duplicate URL/file hash right at download time below using actual saved file SHA-256
           }
           onProgress?.(82, `Đã nhận ${foundUrls.length}/${maxItems} ${wantVideo ? 'video' : 'ảnh'}…`);
           break;
@@ -2123,15 +2352,13 @@ class MuseBrowserDriver {
           lastAlertText = alertNow;
           const aKind = classifyReply(alertNow);
           this.store.updateTask(task.id, { last_reply: alertNow });
-          if (aKind === 'quota' || aKind === 'weekly_limit') {
+          if (aKind === 'quota' || aKind === 'daily_limit' || aKind === 'weekly_limit') {
             this._throwQuotaOrLimit(account, aKind, alertNow);
           }
           if (aKind === 'error' || aKind === 'busy' || aKind === 'refusal') {
-            if (nudgesUsed < maxNudges) {
-              nudgesUsed += 1;
-              this.log('warn', `[${account.name}] ${task.name}: Alert (${aKind}) "${alertNow.slice(0, 80)}" → nhắc lại (${nudgesUsed}/${maxNudges})`);
-              await this._sendPrompt(win, selectors, nudgeText(aKind, wantVideo ? 'video' : 'image', task.ratio || '16:9', nudgesUsed));
-              lastTextAt = Date.now();
+            // Do NOT spam nudge prompts on busy/error/refusal alerts (each nudge burns video quota on Muse!)
+            if (aKind === 'busy') {
+              this.log('warn', `[${account.name}] ${task.name}: Muse báo bận (${alertNow.slice(0, 80)}) — chờ phản hồi, không spam prompt mới.`);
             } else {
               throw new Error(`Muse báo lỗi (${aKind}): ${alertNow.slice(0, 180)}`);
             }
@@ -2149,14 +2376,17 @@ class MuseBrowserDriver {
         }
 
         // Classify once Muse stops generating AND text stabilized for >= 2 polls (avoids interrupting streaming!)
-        if (curText && curText !== lastHandledText && !snap.isGenerating && stableTextPolls >= 2) {
+        if (curText && curText !== lastHandledText && snap.msgCount >= beforeMsgCount && !snap.isGenerating && stableTextPolls >= 2) {
           lastHandledText = curText;
           stableTextPolls = 0;
           this.store.updateTask(task.id, { last_reply: curText.slice(0, 600) });
           const kind = classifyReply(curText);
 
-          if (kind === 'quota' || kind === 'weekly_limit') {
+          if (kind === 'quota' || kind === 'daily_limit' || kind === 'weekly_limit') {
             this._throwQuotaOrLimit(account, kind, curText);
+          }
+          if (kind === 'working') {
+            sawWorkingAck = true;
           }
           if (kind === 'unsupported') {
             this.log('warn', `[${account.name}] ${task.name}: Muse báo không hỗ trợ (${curText.slice(0, 120)}) → chuyển TK khác`);
@@ -2187,7 +2417,12 @@ class MuseBrowserDriver {
           this.log('info', `[${account.name}] ${task.name}: Muse phản hồi (${curText.slice(0, 80)}) — chờ media…`);
           onProgress?.(60, wantVideo ? 'Muse đang dựng video…' : 'Muse đang vẽ ảnh…');
           if (wantVideo) {
-            const tryVid = await this._extractVideoFromNewestCard(win, selectors, seenVids).catch(() => []);
+            const tryVidRaw = await this._extractVideoFromNewestCard(win, selectors, seenVids).catch(() => []);
+            const tryVid = tryVidRaw.filter((u) => isFreshUrl(u));
+            if (tryVidRaw.length > 0 && tryVid.length === 0) {
+              for (const u of tryVidRaw) seenVids.add(u);
+              this.log('warn', `[${account.name}] ${task.name}: Bỏ qua thẻ video cũ trùng URL (fallback reply) — chờ video mới.`);
+            }
             if (tryVid.length > 0) {
               for (const u of tryVid) if (!foundUrls.includes(u)) foundUrls.push(u);
               onProgress?.(82, `Đã nhận ${foundUrls.length}/${maxItems} video…`);
@@ -2195,8 +2430,8 @@ class MuseBrowserDriver {
             }
           }
           lastTextAt = Date.now();
-        } else if (!snap.isGenerating && Date.now() - lastTextAt > (wantVideo ? 160000 : 75000)) {
-          throw new Error(`Muse không trả về ${wantVideo ? 'video' : 'ảnh'} sau ${wantVideo ? 160 : 75}s (ngắt sớm tránh treo).`);
+        } else if (!snap.isGenerating && !sawWorkingAck && Date.now() - lastTextAt > (wantVideo ? 210000 : 90000)) {
+          throw new Error(`Muse không phản hồi tạo ${wantVideo ? 'video' : 'ảnh'} sau ${wantVideo ? 210 : 90}s (ngắt sớm tránh treo).`);
         }
 
         const elapsedPct = Math.min(75, Math.round(30 + ((Date.now() - startedAt) / (timeoutSec * 1000)) * 45));
@@ -2216,12 +2451,22 @@ class MuseBrowserDriver {
         const finalExt = fileExt === 'original' ? 'webp' : fileExt;
         const outPath = uniqueOutputPath(outDir, `${task.name}${suffix}`, finalExt);
         const saved = await this._downloadMedia(win, foundUrls[i], outPath);
+        const fileSha = crypto.createHash('sha256').update(fs.readFileSync(saved.path)).digest('hex');
+        if (wantVideo && accSeenHashes.has(fileSha)) {
+          try { fs.unlinkSync(saved.path); } catch {}
+          accSeenKeys.add(normMediaKey(foundUrls[i]));
+          throw new Error(`Phát hiện video tải về trùng SHA-256 (${fileSha.slice(0, 10)}) với video cũ trên tài khoản này — hủy file trùng để thử lại.`);
+        }
+        if (wantVideo) {
+          accSeenHashes.add(fileSha);
+          accSeenKeys.add(normMediaKey(foundUrls[i]));
+        }
         outputs.push({
           path: saved.path,
           bytes: saved.bytes,
           mime: saved.mime,
           type: wantVideo ? 'video' : 'image',
-          hash: crypto.createHash('sha1').update(foundUrls[i]).digest('hex').slice(0, 10),
+          hash: fileSha.slice(0, 12),
         });
       }
 
