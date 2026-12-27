@@ -314,6 +314,7 @@ class MuseEngine extends EventEmitter {
   async hmaAction(action, { gatewayId = '' } = {}) {
     const { proxyRunning } = this._countRunningByMode();
     if (action === 'status') {
+      this.hma.clearLicenseBlock();
       const rec = await this.reconcileHmaAvailability({ retries: 2, source: 'manual_status' });
       return { ok: true, hma: rec.hma, shouldPromptOnboarding: rec.shouldPromptOnboarding };
     }
@@ -390,6 +391,9 @@ class MuseEngine extends EventEmitter {
 
     const conn = await this.hma.connectCanada();
     if (!conn.ok) {
+      if (conn.errorCode === 'licenseDeviceLimitReached' || conn.errorCode === 'dataLimitReached') {
+        await this.reconcileHmaAvailability({ retries: 1, source: 'fatal_license_error' }).catch(() => {});
+      }
       throw new Error(`HMA Canada Fallback chưa kết nối được: ${conn.error}`);
     }
     this._netMode = 'hma';
@@ -1088,6 +1092,9 @@ class MuseEngine extends EventEmitter {
               : await this.hma.connectCanada();
             this._netSwitching = false;
             if (!conn.ok) {
+              if (conn.errorCode === 'licenseDeviceLimitReached' || conn.errorCode === 'dataLimitReached') {
+                await this.reconcileHmaAvailability({ retries: 1, source: 'fatal_license_error' }).catch(() => {});
+              }
               this.store.updateTask(task.id, {
                 message: `Chờ HMA Canada (${conn.error})`,
               });

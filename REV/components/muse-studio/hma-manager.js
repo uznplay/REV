@@ -87,6 +87,11 @@ function detectHmaInstallation() {
   };
 }
 
+const FATAL_LICENSE_ERRORS = new Set([
+  'licenseDeviceLimitReached',
+  'dataLimitReached',
+]);
+
 function translateHmaError(code) {
   if (!code || code === 'none') return '';
   return HMA_ERROR_MESSAGES[code] || `Lỗi HMA VPN: ${code}`;
@@ -149,6 +154,22 @@ class HmaManager {
     this.tasksSinceRotate = 0;
     this.lastConnectFailureAt = 0;
     this.lastErrorText = '';
+    this.blockedLicenseCode = '';
+    this.blockedLicenseReason = '';
+    this.blockedWalletKey = '';
+  }
+
+  _recordLicenseBlock(code, walletKey = '') {
+    if (!FATAL_LICENSE_ERRORS.has(code)) return;
+    this.blockedLicenseCode = code;
+    this.blockedLicenseReason = translateHmaError(code);
+    this.blockedWalletKey = String(walletKey || this._cachedStatus?.walletKeyMasked || '');
+  }
+
+  clearLicenseBlock() {
+    this.blockedLicenseCode = '';
+    this.blockedLicenseReason = '';
+    this.blockedWalletKey = '';
   }
 
   refreshInstallation() {
@@ -293,12 +314,31 @@ class HmaManager {
     const isCanada = connected && (activeCountryId === 'ca' || /^ca-/i.test(activeGatewayId));
     const isInstalled = this._rpcImpl ? stateData.installed !== false : this.refreshInstallation().installed;
     const lic = evaluateHmaLicense(stateData?.licenseInfo);
-    const usable = Boolean(isInstalled && lic.licenseValid);
+
+    // If user swapped to a different walletKey, automatically clear the old device-limit block
+    if (this.blockedWalletKey && lic.walletKeyMasked && lic.walletKeyMasked !== this.blockedWalletKey) {
+      this.clearLicenseBlock();
+    }
+    if (FATAL_LICENSE_ERRORS.has(errCode)) {
+      this._recordLicenseBlock(errCode, lic.walletKeyMasked);
+    } else if (connected) {
+      this.clearLicenseBlock();
+    }
+
+    const activeBlockCode = FATAL_LICENSE_ERRORS.has(errCode) ? errCode : this.blockedLicenseCode;
+    const deviceLimitReached = activeBlockCode === 'licenseDeviceLimitReached';
+    const effectiveLicenseValid = Boolean(lic.licenseValid && !activeBlockCode);
+    const effectiveLicenseStatus = activeBlockCode || lic.licenseStatus;
+    const effectiveLicenseReason = activeBlockCode
+      ? (this.blockedLicenseReason || translateHmaError(activeBlockCode))
+      : lic.licenseReason;
+    const usable = Boolean(isInstalled && effectiveLicenseValid);
 
     const parsed = {
       installed: isInstalled,
       serviceReady: true,
       usable,
+      deviceLimitReached,
       vpnStatus,
       connected,
       busy: vpnStatus === 'connecting' || vpnStatus === 'reconnecting' || vpnStatus === 'disconnecting',
@@ -309,8 +349,11 @@ class HmaManager {
       currentIp,
       originalIp,
       ...lic,
-      lastErrorCode: errCode,
-      lastError: errMsg || (!lic.licenseValid ? lic.licenseReason : '') || this.lastErrorText || '',
+      licenseStatus: effectiveLicenseStatus,
+      licenseValid: effectiveLicenseValid,
+      licenseReason: effectiveLicenseReason,
+      lastErrorCode: activeBlockCode || errCode,
+      lastError: errMsg || (!effectiveLicenseValid ? effectiveLicenseReason : '') || this.lastErrorText || '',
       managedByRev: this.managedByRev,
       tasksSinceRotate: this.tasksSinceRotate,
       canadaGateways: this._canadaGateways,
@@ -563,6 +606,9 @@ class HmaManager {
       }
 
       if (eventErrorCode) {
+        if (FATAL_LICENSE_ERRORS.has(eventErrorCode)) {
+          this._recordLicenseBlock(eventErrorCode, cur.walletKeyMasked);
+        }
         const humanErr = translateHmaError(eventErrorCode);
         this.lastConnectFailureAt = Date.now();
         this.lastErrorText = humanErr;
@@ -575,6 +621,9 @@ class HmaManager {
       let latest = await this.getStatus({ force: true });
       while (Date.now() < deadline && !latest.connected) {
         if (latest.lastErrorCode && latest.lastErrorCode !== 'none') {
+          if (FATAL_LICENSE_ERRORS.has(latest.lastErrorCode)) {
+            this._recordLicenseBlock(latest.lastErrorCode, latest.walletKeyMasked);
+          }
           const humanErr = translateHmaError(latest.lastErrorCode);
           this.lastConnectFailureAt = Date.now();
           this.lastErrorText = humanErr;

@@ -181,6 +181,75 @@ async function main() {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
+  console.log('5) Checking licenseDeviceLimitReached auto-disable & walletKey switch recovery...');
+  const limDir = fs.mkdtempSync(path.join(os.tmpdir(), 'muse-hma-limit-'));
+  try {
+    let mockKey = '3X2PG3-LHRD5J-4J4KTE';
+    let shouldLimit = true;
+    const limRpc = async (messages) => {
+      const list = Array.isArray(messages) ? messages : [messages];
+      const out = [];
+      for (const m of list) {
+        if (m.action === 'GetState') {
+          out.push({
+            action: 'GetState',
+            data: {
+              installed: true,
+              vpnStatus: 'disconnected',
+              activeGateway: null,
+              gateways: [{ id: 'CA-ON-TORONTO', city: { name: 'Toronto' }, country: { id: 'ca', name: 'Canada' }, p2p: false }],
+              publicIpInfo: { original: { ip: '171.229.63.145', country: { id: 'vn' } } },
+              lastError: { code: 'none' },
+              licenseInfo: {
+                status: 'valid',
+                type: 'trial',
+                walletKey: mockKey,
+                expirationTimestamp: Math.floor((Date.now() + 86400000 * 15) / 1000),
+              },
+            },
+          });
+        } else if (m.action === 'Connect') {
+          if (shouldLimit) {
+            out.push({ action: 'Vpn_OnErrorOccurred_SvcNm', data: { code: 'licenseDeviceLimitReached', source: 'connection' } });
+          } else {
+            out.push({ action: 'Vpn_OnStateChanged_SvcNm', data: { data: { vpnStatus: 'connected', lastError: { code: 'none' } } } });
+          }
+        } else {
+          out.push({ action: m.action, data: null });
+        }
+      }
+      return out;
+    };
+
+    const storeLim = new MuseStore(limDir, { hmaInstalled: true });
+    const engLim = new MuseEngine(storeLim);
+    clearInterval(engLim._loopTimer);
+    clearInterval(engLim._hmaWatchTimer);
+    engLim.hma = new HmaManager({ log: () => {}, rpcImpl: limRpc });
+
+    const r1 = await engLim.hma.connectCanada({ settleMs: 10 });
+    assert.strictEqual(r1.ok, false);
+    assert.strictEqual(r1.errorCode, 'licenseDeviceLimitReached');
+    assert.strictEqual(r1.status.usable, false, 'Device-limited key MUST mark usable=false');
+    assert.strictEqual(r1.status.deviceLimitReached, true);
+
+    // Next reconcile must auto-disable HMA fallback and NOT prompt onboarding
+    const recLim = await engLim.reconcileHmaAvailability({ retries: 2, source: 'after_limit' });
+    assert.strictEqual(recLim.usable, false);
+    assert.strictEqual(recLim.shouldPromptOnboarding, false);
+    assert.strictEqual(storeLim.getSettings().hma_fallback_enabled, false);
+
+    // Swap to a new valid walletKey -> block clears automatically!
+    mockKey = 'NEWKEY-111111-222222';
+    shouldLimit = false;
+    const recNew = await engLim.reconcileHmaAvailability({ retries: 2, source: 'new_key' });
+    assert.strictEqual(recNew.usable, true, 'Switching walletKey must clear old deviceLimitReached block');
+    engLim.shutdown();
+    console.log('   OK: licenseDeviceLimitReached auto-disable & key-swap recovery verified!');
+  } finally {
+    fs.rmSync(limDir, { recursive: true, force: true });
+  }
+
   console.log('\nALL HMA ONBOARDING, LICENSE, UNINSTALL & WAVE TESTS PASSED 100%!');
 }
 

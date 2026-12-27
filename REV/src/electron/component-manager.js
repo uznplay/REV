@@ -241,7 +241,7 @@ async function syncMuseStudioIfNeeded() {
     if (!app || !app.isPackaged) return { ok: true, skipped: 'dev' };
     const comp = COMPONENTS_CATALOG.find((c) => c.id === 'muse-studio');
     if (!comp) return { ok: false };
-    const destDir = path.join(workspace.componentsDir, comp.dir);
+    const destDir = path.join(workspace.paths.componentsDir, comp.dir);
     if (!fs.existsSync(destDir)) return { ok: true, skipped: 'not_installed' };
     const metaFile = path.join(destDir, '.release_meta.json');
     let curMeta = {};
@@ -259,8 +259,9 @@ async function syncMuseStudioIfNeeded() {
     await installOneComponent(comp);
     fs.writeFileSync(metaFile, JSON.stringify({ updated_at: asset.updated_at, size: asset.size, synced_at: new Date().toISOString() }, null, 2));
     return { ok: true, updated: true };
-  } catch {
-    return { ok: false };
+  } catch (err) {
+    console.warn('[component-manager] syncMuseStudioIfNeeded failed:', err?.message || err);
+    return { ok: false, error: err?.message || String(err) };
   }
 }
 
