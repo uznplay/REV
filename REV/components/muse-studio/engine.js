@@ -1021,7 +1021,7 @@ class MuseEngine extends EventEmitter {
     if (this._dispatching || this._netSwitching || !this.queue.length) return;
     // Mandatory Supabase DB guard: block running tasks until DB URL & Key are configured
     const supaCfg = this.supabase.getConfig();
-    if (!supaCfg.url || !supaCfg.key) {
+    if (this.store.getSettings().supabase_required !== false && (!supaCfg.url || !supaCfg.key)) {
       if (!this._supaWarned) {
         this._supaWarned = true;
         this.log('warn', '[Supabase] Bắt buộc nhập Supabase URL & Key trước khi chạy tác vụ.');

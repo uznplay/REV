@@ -631,7 +631,7 @@ async function main() {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'suite200-wv-'));
     try {
       const st = new MuseStore(tmp, { hmaInstalled: true, hmaLicensed: true });
-      st.updateSettings({ max_accounts_per_proxy: 1, delay_between_tasks: 0, min_account_gap_seconds: 0, total_threads: 4, concurrent_accounts: 4 });
+      st.updateSettings({ max_accounts_per_proxy: 1, delay_between_tasks: 0, min_account_gap_seconds: 0, total_threads: 4, concurrent_accounts: 4, supabase_required: false });
       const p1 = st.addProxy(logic.parseProxy('198.51.100.3:8080:u:p'));
       st.updateProxy(p1.id, { status: 'ok' });
       const aP = st.updateAccount(st.addAccount({ name: 'P', email: 'p@e.com' }).id, { cookie_status: 'ok', cookie_count: 5 });
