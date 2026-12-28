@@ -32,7 +32,7 @@ function inferLimitType(acc) {
 
 function computeProxyScore(p) {
   if (!p || p.status === 'dead') return 0;
-  const ce = Number(p.consecutive_errors || 0);
+  const ce = Number(p.consecutive_errors ?? p.fail_count ?? 0);
   const lat = Number(p.latency_ms || 0);
   let score = 100 - ce * 20;
   if (lat > 4000) score -= 20;
@@ -158,11 +158,11 @@ class SupabaseSyncClient {
       status: String(proxy.status || 'unknown'),
       latency_ms: Number(proxy.latency_ms || 0),
       score: computeProxyScore(proxy),
-      error_count: Number(proxy.error_count || 0),
-      consecutive_errors: Number(proxy.consecutive_errors || 0),
-      last_error: String(proxy.last_error || '').slice(0, 240),
+      error_count: Number(proxy.error_count ?? proxy.total_errors ?? 0),
+      consecutive_errors: Number(proxy.consecutive_errors ?? proxy.fail_count ?? 0),
+      last_error: String(proxy.last_error || proxy.cooldown_reason || '').slice(0, 240),
       country: String(proxy.country || ''),
-      last_checked_at: proxy.last_checked_at || null,
+      last_checked_at: proxy.last_checked_at || proxy.checked_at || null,
     };
     await this._req('/rest/v1/muse_proxies?on_conflict=proxy_key', {
       method: 'POST',
@@ -335,11 +335,11 @@ class SupabaseSyncClient {
         status: String(p.status || 'unknown'),
         latency_ms: Number(p.latency_ms || 0),
         score: computeProxyScore(p),
-        error_count: Number(p.error_count || 0),
-        consecutive_errors: Number(p.consecutive_errors || 0),
-        last_error: String(p.last_error || '').slice(0, 240),
+        error_count: Number(p.error_count ?? p.total_errors ?? 0),
+        consecutive_errors: Number(p.consecutive_errors ?? p.fail_count ?? 0),
+        last_error: String(p.last_error || p.cooldown_reason || '').slice(0, 240),
         country: String(p.country || ''),
-        last_checked_at: p.last_checked_at || null,
+        last_checked_at: p.last_checked_at || p.checked_at || null,
       })).filter((r) => r.proxy_key);
       if (!chunk.length) continue;
       await this._req('/rest/v1/muse_proxies?on_conflict=proxy_key', {
