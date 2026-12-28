@@ -71,6 +71,8 @@ class MuseEngine extends EventEmitter {
     });
     this.store._onAccountChange = (id) => this.supabase.schedulePushAccount(id);
     this.store._onProxyChange = (id) => this.supabase.schedulePushProxy(id);
+    this.store._onAccountDelete = (email) => this.supabase.deleteAccountByEmail(email).catch(() => {});
+    this.store._onProxyDelete = (px) => this.supabase.deleteProxyByObj(px).catch(() => {});
     this.supabase.startBackgroundSync(20000);
     this._netMode = 'idle'; // 'idle' | 'proxy' | 'hma'
     this._dispatching = false;
@@ -1017,6 +1019,16 @@ class MuseEngine extends EventEmitter {
 
   async _dispatch() {
     if (this._dispatching || this._netSwitching || !this.queue.length) return;
+    // Mandatory Supabase DB guard: block running tasks until DB URL & Key are configured
+    const supaCfg = this.supabase.getConfig();
+    if (!supaCfg.url || !supaCfg.key) {
+      if (!this._supaWarned) {
+        this._supaWarned = true;
+        this.log('warn', '[Supabase] Bắt buộc nhập Supabase URL & Key trước khi chạy tác vụ.');
+      }
+      return;
+    }
+    this._supaWarned = false;
     this._dispatching = true;
     try {
       const settings = this.store.getSettings();

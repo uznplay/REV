@@ -407,6 +407,7 @@ class MuseStore {
     if (idx < 0) return false;
     const [removed] = this.data.accounts.splice(idx, 1);
     this.save();
+    if (removed && removed.email && this._onAccountDelete) this._onAccountDelete(removed.email);
     if (removed && removed.proxy_id) {
       this.backfillFreeProxySlots();
     }
@@ -762,11 +763,12 @@ class MuseStore {
     const strId = String(id);
     const idx = this.data.proxies.findIndex((p) => p.id === strId);
     if (idx < 0) return false;
-    this.data.proxies.splice(idx, 1);
+    const [removed] = this.data.proxies.splice(idx, 1);
     for (const a of this.data.accounts) {
       if (a.proxy_id === strId) a.proxy_id = null;
     }
     this.save();
+    if (removed && this._onProxyDelete) this._onProxyDelete(removed);
     return true;
   }
 

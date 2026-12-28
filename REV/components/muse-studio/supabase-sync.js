@@ -206,6 +206,28 @@ class SupabaseSyncClient {
     return true;
   }
 
+  async deleteAccountByEmail(email) {
+    const cfg = this.getConfig();
+    const em = String(email || '').trim().toLowerCase();
+    if (!cfg.enabled || !em) return false;
+    await this._req(`/rest/v1/muse_accounts?email=eq.${encodeURIComponent(em)}`, {
+      method: 'DELETE',
+      prefer: 'return=minimal',
+    });
+    return true;
+  }
+
+  async deleteProxyByObj(proxy) {
+    const cfg = this.getConfig();
+    const pkey = proxyKeyOf(proxy);
+    if (!cfg.enabled || !pkey) return false;
+    await this._req(`/rest/v1/muse_proxies?proxy_key=eq.${encodeURIComponent(pkey)}`, {
+      method: 'DELETE',
+      prefer: 'return=minimal',
+    });
+    return true;
+  }
+
   schedulePushAccount(accountId) {
     const cfg = this.getConfig();
     if (!cfg.enabled || !accountId) return;

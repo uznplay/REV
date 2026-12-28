@@ -389,6 +389,7 @@
         <span id="hmaNavText">Đang kiểm tra HMA…</span>
         <button class="btn sm ghost" id="btnHmaQuickOff" style="display:none;height:22px;padding:0 8px;color:#dc2626">Ngắt HMA</button>
       </div>
+      <span id="supaTopPill" class="st st-wait" style="cursor:pointer" title="Trạng thái kết nối Supabase DB">DB: Chưa kết nối</span>
       <button class="btn sm" id="btnRefresh">↻ Làm mới</button>
     </header>
 
@@ -831,6 +832,28 @@
 </div>
 
 <!-- Auto Batch Login Modal -->
+<!-- Mandatory Supabase DB Connection Gate Modal -->
+<div class="modal-bg" id="supaGateModal" style="z-index:9999;background:rgba(15,23,42,.72);backdrop-filter:blur(4px)">
+  <div class="modal" style="max-width:460px">
+    <h3 style="margin:0 0 6px">Bắt buộc kết nối Database Supabase</h3>
+    <div class="muted" style="font-size:12.5px;margin-bottom:12px">
+      Chưa có <b>Supabase URL</b> hoặc <b>Publishable Key</b> (mã kết nối DB). Muse Studio bắt buộc dùng DB chung để đồng bộ trạng thái tài khoản &amp; proxy giữa các máy.
+    </div>
+    <div class="field" style="margin-bottom:8px">
+      <label>Supabase URL</label>
+      <input class="input" id="gateSupaUrl" type="text" placeholder="https://your-project.supabase.co">
+    </div>
+    <div class="field" style="margin-bottom:10px">
+      <label>Supabase Publishable Key (chỉ lưu cục bộ trên máy này)</label>
+      <input class="input" id="gateSupaKey" type="password" placeholder="sb_publishable_...">
+    </div>
+    <div id="gateSupaErr" style="display:none;color:#b91c1c;font-size:12px;margin-bottom:8px"></div>
+    <div class="row" style="justify-content:flex-end;gap:8px">
+      <button class="btn primary" id="btnGateSupaConnect">Kết nối &amp; Mở Muse Studio</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-bg" id="batchLoginModal">
   <div class="modal" style="width:620px">
     <div class="row">
@@ -1057,6 +1080,28 @@ function renderAll() {
   if (d.supabase) {
     const sb = $('#supaStatusBadge');
     const sm = $('#supaMetaText');
+    const pill = $('#supaTopPill');
+    const gate = $('#supaGateModal');
+    if (pill) {
+      if (!d.supabase.hasKey) {
+        pill.className = 'st st-error';
+        pill.textContent = 'DB: Thiếu URL/Key';
+      } else if (d.supabase.connected) {
+        pill.className = 'st st-ok';
+        pill.textContent = `DB Online · ${d.supabase.remoteCounts?.accounts || 0} TK · ${d.supabase.remoteCounts?.proxies || 0} PX`;
+      } else {
+        pill.className = 'st st-wait';
+        pill.textContent = 'DB: Đang kết nối…';
+      }
+    }
+    if (gate) {
+      if (!d.supabase.hasKey || !d.supabase.url) {
+        if (!$('#gateSupaUrl').value) $('#gateSupaUrl').value = d.supabase.url || 'https://ypgvnzjbftdjuhciupzq.supabase.co';
+        gate.classList.add('open');
+      } else {
+        gate.classList.remove('open');
+      }
+    }
     if (sb) {
       if (!d.supabase.hasKey) {
         sb.className = 'st st-wait';
@@ -1574,6 +1619,40 @@ $('#chkHmaFallback').onchange = (e) => api('POST', '/api/muse/settings', { hma_f
 $('#chkHmaAutoOff').onchange = (e) => api('POST', '/api/muse/settings', { hma_auto_disconnect: e.target.checked }).then(refresh).catch((err) => alert(err.message));
 
 // Save Settings
+if ($('#supaTopPill')) {
+  $('#supaTopPill').onclick = () => {
+    const tabBtn = document.querySelector('[data-tab="settings"]');
+    if (tabBtn) tabBtn.click();
+  };
+}
+if ($('#btnGateSupaConnect')) {
+  $('#btnGateSupaConnect').onclick = async () => {
+    const errEl = $('#gateSupaErr');
+    const url = ($('#gateSupaUrl').value || '').trim();
+    const key = ($('#gateSupaKey').value || '').trim();
+    if (!url || !key) {
+      errEl.style.display = 'block';
+      errEl.textContent = 'Vui lòng nhập đủ cả Supabase URL và Publishable Key.';
+      return;
+    }
+    errEl.style.display = 'none';
+    const btn = $('#btnGateSupaConnect');
+    btn.disabled = true;
+    btn.textContent = 'Đang kết nối…';
+    try {
+      await api('POST', '/api/muse/settings', { supabase_url: url, supabase_key: key, supabase_enabled: true });
+      await api('POST', '/api/muse/supabase/action', { action: 'test' });
+      $('#supaGateModal').classList.remove('open');
+      await refresh();
+    } catch (e) {
+      errEl.style.display = 'block';
+      errEl.textContent = 'Không kết nối được Supabase: ' + (e?.message || e);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Kết nối & Mở Muse Studio';
+    }
+  };
+}
 $('#btnSaveSettings').onclick = () => {
   const payload = {};
   document.querySelectorAll('[data-s]').forEach((el) => {
