@@ -1965,9 +1965,9 @@ class MuseBrowserDriver {
         const durationBadges = [...document.querySelectorAll('button *, [role="button"] *, a *')].filter((el) => {
           if (el.children.length !== 0) return false;
           const t = String(el.innerText || '').trim();
-          if (!/^0?:\d{2}$|^\d:\d{2}$/.test(t)) return false;
+          if (!/^0?:\d{2}$|^\d{1,2}:\d{2}$/.test(t)) return false;
           const card = el.closest('button, [role="button"], a');
-          if (!card || !inChatColumn(card)) return false;
+          if (!card || !inChatColumn(card) || !isAfterAnchor(card)) return false;
           // Must accompany an image/video thumbnail or preview wrapper inside the same clickable card
           if (!card.querySelector('img, video, canvas, svg')) return false;
           return true;
@@ -2015,14 +2015,23 @@ class MuseBrowserDriver {
    * When Muse renders a video as a clickable thumbnail card ("0:08" badge), click the newest card
    * to open the video lightbox/player, extract the real <video> src, and close the lightbox.
    */
-  async _extractVideoFromNewestCard(win, selectors, seenVids) {
+  async _extractVideoFromNewestCard(win, selectors, seenVids, anchorTaskId = null) {
     const clicked = await this._eval(
       win,
       `(() => {
         const comp = document.querySelector(${JSON.stringify(selectors.composer)});
         const compRect = comp ? comp.getBoundingClientRect() : null;
-        // Prefer official Muse presentation video card if present
-        const vidCards = [...document.querySelectorAll('[data-testid="hatch-chat-attachment-presentation-video"] [role="button"], [data-testid="hatch-chat-attachment-presentation-video"]')];
+        const anchorId = ${JSON.stringify(anchorTaskId ? String(anchorTaskId) : '')};
+        const anchorEl = anchorId ? document.querySelector('[data-rev-anchor="' + anchorId + '"]') : null;
+        const isAfterAnchor = (el) => {
+          if (!el) return false;
+          if (el.closest('[data-rev-seen="1"]')) return false;
+          if (!anchorEl) return true;
+          return Boolean(anchorEl.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+        };
+        // Prefer official Muse presentation video card strictly AFTER this task's prompt bubble
+        const vidCards = [...document.querySelectorAll('[data-testid="hatch-chat-attachment-presentation-video"] [role="button"], [data-testid="hatch-chat-attachment-presentation-video"]')]
+          .filter((el) => isAfterAnchor(el));
         if (vidCards.length) {
           const newestCard = vidCards[vidCards.length - 1];
           const btn = newestCard.closest('[role="button"], button, a') || newestCard.querySelector('[role="button"], button') || newestCard;
@@ -2036,6 +2045,8 @@ class MuseBrowserDriver {
           const r = el.getBoundingClientRect();
           if (r.width === 0 && r.height === 0) return false;
           if (compRect && compRect.width > 100 && (r.left > compRect.right + 20 || r.right < compRect.left - 20)) return false;
+          const card = el.closest('button, a, [role="button"]') || el.parentElement;
+          if (!card || !isAfterAnchor(card)) return false;
           return true;
         });
         if (!badges.length) return false;
@@ -2524,7 +2535,7 @@ class MuseBrowserDriver {
           && /(here's your .*video|your .*video is ready|đây là video|video của bạn đã sẵn sàng|đã tạo xong video|video đã hoàn tất)/i.test(curTextTrim);
         if (wantVideo && candidates.length === 0 && ((snap.videoCardCount || 0) > beforeVideoCards || videoDoneReply)) {
           onProgress?.(78, 'Phát hiện thẻ video mới — đang lấy link tải…');
-          const extracted = await this._extractVideoFromNewestCard(win, selectors, seenVids);
+          const extracted = await this._extractVideoFromNewestCard(win, selectors, seenVids, task.id);
           candidates = extracted.filter((u) => isFreshUrl(u));
           if (extracted.length > 0 && candidates.length === 0) {
             for (const u of extracted) seenVids.add(u);
@@ -2532,10 +2543,15 @@ class MuseBrowserDriver {
           }
         }
 
-        // Network Sniffer fallback: VIDEO ONLY!
-        // Never use blind network image sniffing because Muse serves mascots, landing hero art,
-        // and connector illustrations at 2300x2300 on scontent.xx.fbcdn.net.
-        if (wantVideo && candidates.length === 0) {
+        // Network Sniffer fallback: VIDEO ONLY, and ONLY after Muse finishes generating
+        // and a post-anchor video card/element (or completion reply) actually exists!
+        // Prevents grabbing an OLD video buffering above the prompt bubble while the new video is still rendering.
+        if (
+          wantVideo &&
+          candidates.length === 0 &&
+          !snap.isGenerating &&
+          ((snap.videoCardCount || 0) > 0 || (snap.vids || []).length > 0 || videoDoneReply)
+        ) {
           const netBucket = this._netMediaByWcId.get(win.webContents.id);
           if (netBucket) {
             const netHits = netBucket.vids.filter((u) => isFreshUrl(u));
