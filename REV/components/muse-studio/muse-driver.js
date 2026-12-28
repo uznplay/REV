@@ -1758,7 +1758,7 @@ class MuseBrowserDriver {
     await sleep(500);
   }
 
-  async _snapshotMedia(win, selectors) {
+  async _snapshotMedia(win, selectors, anchorTaskId = null) {
     return this._eval(
       win,
       `(() => {
@@ -1768,6 +1768,16 @@ class MuseBrowserDriver {
         const compRect = comp ? comp.getBoundingClientRect() : null;
         const statusClose = document.querySelector('[data-testid="hatch-status-panel-close"]');
         const statusPanel = statusClose ? (statusClose.closest('aside, section, [role="complementary"]') || statusClose.parentElement?.parentElement?.parentElement) : null;
+        const anchorId = ${JSON.stringify(anchorTaskId ? String(anchorTaskId) : '')};
+        const anchorEl = anchorId ? document.querySelector('[data-rev-anchor="' + anchorId + '"]') : null;
+
+        const isAfterAnchor = (el) => {
+          if (!el) return false;
+          if (el.closest('[data-rev-seen="1"]')) return false;
+          if (!anchorEl) return true;
+          const pos = anchorEl.compareDocumentPosition(el);
+          return Boolean(pos & Node.DOCUMENT_POSITION_FOLLOWING);
+        };
 
         const inChatColumn = (el) => {
           if (!el) return false;
@@ -1790,12 +1800,12 @@ class MuseBrowserDriver {
         };
 
         const badMediaRe = ${BAD_MEDIA_URL_RE};
-        // ALLOWLIST FIRST (target ONLY real Muse-generated chat image attachments!)
-        // Eliminates ALL false-positives from mascots, connector plugs, landing hero images, and promos —
-        // even if Muse hosts marketing assets on scontent.xx.fbcdn.net at 2300x2300!
+        // ALLOWLIST + ANCHOR: target ONLY real Muse-generated chat image attachments
+        // that were NOT present pre-send AND appear strictly AFTER this task's user prompt bubble!
         const attImgs = [...document.querySelectorAll('[data-testid="hatch-chat-attachment-presentation-image"] img')]
           .filter((el) => {
             if (!inChatColumn(el)) return false;
+            if (!isAfterAnchor(el)) return false;
             const w = el.naturalWidth || el.width || 0;
             const h = el.naturalHeight || el.height || 0;
             if (Math.max(w, h) < 120) return false;
@@ -1839,12 +1849,13 @@ class MuseBrowserDriver {
           .filter(({ v, src }) => {
             if (isMascotOrUiVideo(v, src)) return false;
             if (!inChatColumn(v)) return false;
+            if (!isAfterAnchor(v)) return false;
             return true;
           })
           .map(({ src }) => src);
 
         // Scope strictly to actual video card wrappers (never count plain timestamps like "12:30" inside text!)
-        const presentationCards = [...document.querySelectorAll('[data-testid="hatch-chat-attachment-presentation-video"]')].filter((el) => inChatColumn(el)).length;
+        const presentationCards = [...document.querySelectorAll('[data-testid="hatch-chat-attachment-presentation-video"]')].filter((el) => inChatColumn(el) && isAfterAnchor(el)).length;
         const durationBadges = [...document.querySelectorAll('button *, [role="button"] *, a *')].filter((el) => {
           if (el.children.length !== 0) return false;
           const t = String(el.innerText || '').trim();
@@ -2289,11 +2300,45 @@ class MuseBrowserDriver {
       const beforeVideoCards = Math.max(Number(before.videoCardCount || 0), Number(preSendSnap.videoCardCount || 0));
       const beforeMsgCount = Math.max(Number(before.msgCount || 0), Number(preSendSnap.msgCount || 0));
 
+      // Tag every existing attachment node in the DOM as seen BEFORE sending our prompt
+      await this._eval(
+        win,
+        `(() => {
+          for (const el of document.querySelectorAll('[data-testid="hatch-chat-attachment-presentation-image"], [data-testid="hatch-chat-attachment-presentation-video"]')) {
+            el.setAttribute('data-rev-seen', '1');
+          }
+          for (const old of document.querySelectorAll('[data-rev-anchor]')) {
+            old.removeAttribute('data-rev-anchor');
+          }
+        })()`
+      ).catch(() => {});
+
       // Humanized jitter (900-2200ms) to avoid robotic synchronized bursts across accounts
       await sleep(900 + Math.floor(Math.random() * 1300));
       // Reset per-tab network media sniffer right before sending prompt
       this._netMediaByWcId.set(win.webContents.id, { vids: [], imgs: [] });
       await this._sendPrompt(win, selectors, promptText);
+      // Tag the exact user message bubble containing our prompt as the DOM anchor for THIS task!
+      const promptNeedle = String(task.prompt || promptText || '').trim().slice(0, 32).toLowerCase();
+      await this._eval(
+        win,
+        `(() => {
+          const needle = ${JSON.stringify(promptNeedle)};
+          const tid = ${JSON.stringify(String(task.id))};
+          if (!needle) return false;
+          const all = [...document.querySelectorAll('div, p, span')].filter((el) => {
+            if (el.children.length > 2) return false;
+            const txt = String(el.innerText || '').trim().toLowerCase();
+            return txt.length >= needle.length && txt.includes(needle);
+          });
+          if (all.length) {
+            const target = all[all.length - 1];
+            target.setAttribute('data-rev-anchor', tid);
+            return true;
+          }
+          return false;
+        })()`
+      ).catch(() => false);
       this.log('info', `[${account.name}] ${task.name}: Bước 4/5 - Đã gửi prompt, chờ Muse phản hồi`);
       currentStage = '5/5 Chờ Muse tạo & tải media';
       await sleep(900);
@@ -2340,7 +2385,7 @@ class MuseBrowserDriver {
           }
         }
 
-        const snap = await this._snapshotMedia(win, selectors);
+        const snap = await this._snapshotMedia(win, selectors, task.id);
         let candidates = wantVideo
           ? snap.vids.filter((u) => isFreshUrl(u))
           : snap.imgs.filter((u) => isFreshUrl(u));
@@ -2377,7 +2422,7 @@ class MuseBrowserDriver {
 
         if (candidates.length > 0) {
           await this._waitIdle(win, selectors, 15000);
-          const finalSnap = await this._snapshotMedia(win, selectors);
+          const finalSnap = await this._snapshotMedia(win, selectors, task.id);
           const allNew = wantVideo
             ? finalSnap.vids.filter((u) => isFreshUrl(u))
             : finalSnap.imgs.filter((u) => isFreshUrl(u));
