@@ -181,7 +181,7 @@ begin
     perform cron.schedule(
       'reset-expired-muse-cooldowns',
       '*/5 * * * *',
-      $$select public.reset_expired_muse_cooldowns();$$
+      'select public.reset_expired_muse_cooldowns();'
     );
   end if;
 exception when others then
