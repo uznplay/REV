@@ -280,10 +280,34 @@
 
   /* Library */
   .lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 14px; padding: 14px; }
-  .lib-card { background: #fff; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; transition: box-shadow .15s; }
-  .lib-card:hover { box-shadow: 0 4px 14px rgba(0,0,0,.06); }
-  .lib-card img, .lib-card video { width: 100%; height: 145px; object-fit: cover; background: #18181b; display: block; }
+  .lib-card { background: #fff; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; transition: box-shadow .15s, transform .12s; cursor: pointer; position: relative; }
+  .lib-card:hover { box-shadow: 0 6px 18px rgba(0,0,0,.1); transform: translateY(-1px); }
+  .lib-thumb { position: relative; width: 100%; height: 145px; background: #18181b; overflow: hidden; }
+  .lib-card img, .lib-card video { width: 100%; height: 145px; object-fit: cover; background: #18181b; display: block; pointer-events: none; }
+  .lib-play-badge { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.22); transition: background .15s; }
+  .lib-card:hover .lib-play-badge { background: rgba(0,0,0,.36); }
+  .lib-play-circle { width: 42px; height: 42px; border-radius: 999px; background: rgba(255,255,255,.92); color: #0f172a; display: flex; align-items: center; justify-content: center; font-size: 16px; padding-left: 3px; box-shadow: 0 4px 12px rgba(0,0,0,.3); }
   .lib-meta { padding: 9px 10px; display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; }
+
+  /* Zalo-style Lightbox Viewer */
+  .lb-overlay { position: fixed; inset: 0; z-index: 9999; background: rgba(10,12,16,.93); display: none; flex-direction: column; user-select: none; }
+  .lb-overlay.open { display: flex; }
+  .lb-top { height: 52px; padding: 0 16px; display: flex; align-items: center; gap: 12px; color: #f8fafc; background: linear-gradient(to bottom, rgba(0,0,0,.55), transparent); flex-shrink: 0; }
+  .lb-title { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lb-sub { font-size: 12px; color: #94a3b8; white-space: nowrap; }
+  .lb-count { font-size: 12px; color: #cbd5e1; background: rgba(255,255,255,.12); padding: 3px 10px; border-radius: 999px; }
+  .lb-btn { height: 34px; min-width: 34px; padding: 0 12px; border: 1px solid rgba(255,255,255,.18); border-radius: 8px; background: rgba(255,255,255,.08); color: #f8fafc; cursor: pointer; font-size: 13px; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+  .lb-btn:hover { background: rgba(255,255,255,.2); }
+  .lb-stage { flex: 1; min-height: 0; position: relative; display: flex; align-items: center; justify-content: center; padding: 12px 72px; overflow: hidden; }
+  .lb-stage img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; box-shadow: 0 12px 40px rgba(0,0,0,.55); cursor: zoom-in; transition: transform .2s ease; }
+  .lb-stage img.zoomed { transform: scale(1.9); cursor: zoom-out; }
+  .lb-stage video { max-width: 100%; max-height: 100%; border-radius: 6px; box-shadow: 0 12px 40px rgba(0,0,0,.55); background: #000; outline: none; }
+  .lb-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 46px; height: 68px; border: 1px solid rgba(255,255,255,.16); border-radius: 10px; background: rgba(255,255,255,.1); color: #fff; font-size: 30px; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: background .15s; }
+  .lb-nav:hover { background: rgba(255,255,255,.24); }
+  .lb-nav.prev { left: 16px; }
+  .lb-nav.next { right: 16px; }
+  .lb-bottom { padding: 10px 20px 14px; color: #e2e8f0; text-align: center; font-size: 12.5px; background: linear-gradient(to top, rgba(0,0,0,.55), transparent); flex-shrink: 0; max-width: 100%; }
+  .lb-prompt { max-width: 920px; margin: 0 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #f1f5f9; }
 
   /* Logs */
   .logs-page-body {
@@ -1018,11 +1042,15 @@ async function loadLibrary() {
   if ($('#libProject').value) qs.set('projectId', $('#libProject').value);
   if ($('#libSearch').value.trim()) qs.set('search', $('#libSearch').value.trim());
   const d = await api('GET', `/api/muse/library?${qs.toString()}`);
+  S.libItems = d.items || [];
   $('#libCounts').textContent = `${d.counts.all} file (${d.counts.image} ảnh · ${d.counts.video} video)`;
-  $('#libGrid').innerHTML = d.items.length ? d.items.map((it) => {
+  $('#libGrid').innerHTML = S.libItems.length ? S.libItems.map((it, idx) => {
     const src = `/api/muse/media?path=${encodeURIComponent(it.path)}`;
-    return `<div class="lib-card">
-      ${it.type === 'video' ? `<video src="${src}" controls preload="metadata"></video>` : `<img src="${src}" loading="lazy">`}
+    const thumb = it.type === 'video'
+      ? `<div class="lib-thumb"><video src="${src}" preload="metadata" muted></video><div class="lib-play-badge"><div class="lib-play-circle">▶</div></div></div>`
+      : `<div class="lib-thumb"><img src="${src}" loading="lazy"></div>`;
+    return `<div class="lib-card" onclick="openLightbox(${idx})">
+      ${thumb}
       <div class="lib-meta">
         <b title="${esc(it.path)}">${esc(it.taskName)}</b>
         <span class="muted">${esc(it.projectName)} · ${esc(it.type)}</span>
@@ -1813,6 +1841,81 @@ refresh();
     }
   } catch {}
 })();
+</script>
+<!-- Zalo-style Media Lightbox Viewer -->
+<div class="lb-overlay" id="mediaLightbox" onclick="if(event.target===this||event.target.id==='lbStage') closeLightbox()">
+  <div class="lb-top">
+    <div style="min-width:0;display:flex;flex-direction:column;gap:1px">
+      <div class="lb-title" id="lbTitle"></div>
+      <div class="lb-sub" id="lbSub"></div>
+    </div>
+    <div class="spacer"></div>
+    <span class="lb-count" id="lbCount"></span>
+    <a class="lb-btn" id="lbDownload" download title="Tải về">⬇ Tải</a>
+    <button class="lb-btn" onclick="closeLightbox()" title="Đóng (Esc)">✕ Đóng</button>
+  </div>
+  <div class="lb-stage" id="lbStage">
+    <button class="lb-nav prev" onclick="stepLightbox(-1)" title="Trước (←)">‹</button>
+    <div id="lbMediaWrap" style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden"></div>
+    <button class="lb-nav next" onclick="stepLightbox(1)" title="Sau (→)">›</button>
+  </div>
+  <div class="lb-bottom">
+    <div class="lb-prompt" id="lbPrompt"></div>
+  </div>
+</div>
+<script>
+let LB_INDEX = -1;
+function renderLightbox() {
+  const items = S.libItems || [];
+  if (!items.length || LB_INDEX < 0 || LB_INDEX >= items.length) return closeLightbox();
+  const it = items[LB_INDEX];
+  const src = `/api/muse/media?path=${encodeURIComponent(it.path)}`;
+  $('#lbTitle').textContent = it.taskName || 'Media';
+  $('#lbSub').textContent = `${it.projectName || ''} · ${it.type === 'video' ? 'Video' : 'Ảnh'}`;
+  $('#lbCount').textContent = `${LB_INDEX + 1} / ${items.length}`;
+  $('#lbPrompt').textContent = it.prompt || it.path || '';
+  $('#lbPrompt').title = it.prompt || it.path || '';
+  const dl = $('#lbDownload');
+  dl.href = src;
+  dl.setAttribute('download', (it.taskName || 'media') + (it.type === 'video' ? '.mp4' : '.png'));
+  const wrap = $('#lbMediaWrap');
+  if (it.type === 'video') {
+    wrap.innerHTML = `<video src="${src}" controls autoplay playsinline></video>`;
+  } else {
+    wrap.innerHTML = `<img src="${src}" onclick="this.classList.toggle('zoomed')" title="Bấm để phóng to / thu nhỏ">`;
+  }
+}
+function openLightbox(idx) {
+  const items = S.libItems || [];
+  if (!items.length) return;
+  LB_INDEX = Math.max(0, Math.min(items.length - 1, Number(idx) || 0));
+  $('#mediaLightbox').classList.add('open');
+  renderLightbox();
+}
+function stepLightbox(delta) {
+  const items = S.libItems || [];
+  if (!items.length) return;
+  LB_INDEX = (LB_INDEX + delta + items.length) % items.length;
+  renderLightbox();
+}
+function closeLightbox() {
+  const el = $('#mediaLightbox');
+  if (el) el.classList.remove('open');
+  const wrap = $('#lbMediaWrap');
+  if (wrap) {
+    const v = wrap.querySelector('video');
+    if (v) { try { v.pause(); } catch {} }
+    wrap.innerHTML = '';
+  }
+  LB_INDEX = -1;
+}
+document.addEventListener('keydown', (e) => {
+  const el = $('#mediaLightbox');
+  if (!el || !el.classList.contains('open')) return;
+  if (e.key === 'Escape') closeLightbox();
+  else if (e.key === 'ArrowLeft') stepLightbox(-1);
+  else if (e.key === 'ArrowRight') stepLightbox(1);
+});
 </script>
 </body>
 </html>
