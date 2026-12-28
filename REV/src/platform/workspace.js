@@ -212,7 +212,12 @@ class Workspace {
     const appDir = detectAppDir(root, fileConfig);
     const packaged = appDir.includes('app.asar');
     const persistentBase = path.join(os.homedir(), '.rev2');
-    const configuredUserData = localConfig?.paths?.userDataDir || fileConfig?.paths?.userDataDir;
+    const localUserData = localConfig?.paths?.userDataDir;
+    const configuredUserData = localUserData || fileConfig?.paths?.userDataDir;
+    const isDefaultRelUserData =
+      configuredUserData === 'user-data' ||
+      configuredUserData === 'REV/user-data' ||
+      configuredUserData === 'REV\\user-data';
     const defaultUserData = packaged
       ? path.join(persistentBase, 'user-data')
       : !isWritableDir(appDir)
@@ -223,17 +228,58 @@ class Workspace {
     const userDataDir = path.resolve(
       root,
       process.env.REV_USER_DATA_DIR ||
-        (configuredUserData && configuredUserData !== 'user-data'
-          ? configuredUserData
-          : defaultUserData)
+        (packaged
+          ? (localUserData && path.isAbsolute(localUserData) ? localUserData : defaultUserData)
+          : (configuredUserData && !isDefaultRelUserData ? configuredUserData : defaultUserData))
     );
+    const localLogsDir = localConfig?.paths?.logsDir;
     const logsDir = path.resolve(
       root,
       process.env.REV_LOG_DIR ||
-        localConfig?.paths?.logsDir ||
-        fileConfig?.paths?.logsDir ||
-        (packaged || !isWritableDir(root) ? path.join(userDataDir, 'logs') : path.join(root, 'logs'))
+        (packaged
+          ? (localLogsDir && path.isAbsolute(localLogsDir) ? localLogsDir : path.join(userDataDir, 'logs'))
+          : (localLogsDir || fileConfig?.paths?.logsDir || (!isWritableDir(root) ? path.join(userDataDir, 'logs') : path.join(root, 'logs'))))
     );
+
+    // One-time safe migration for packaged builds: preserve legacy Muse Studio data
+    // from installDir/REV/user-data/muse-studio into persistent ~/.rev2/user-data/muse-studio
+    if (packaged && !process.env.REV_USER_DATA_DIR) {
+      try {
+        const destMuseDir = path.join(userDataDir, 'muse-studio');
+        const destJson = path.join(destMuseDir, 'muse-studio.json');
+        let destHasData = false;
+        if (isFile(destJson)) {
+          const parsed = readJson(destJson);
+          destHasData = Boolean(
+            parsed && ((parsed.accounts || []).length > 0 || (parsed.proxies || []).length > 0 || (parsed.tasks || []).length > 0)
+          );
+        }
+        if (!destHasData) {
+          const legacyCandidates = [
+            path.join(root, 'REV', 'user-data', 'muse-studio'),
+            path.join(root, 'user-data', 'muse-studio'),
+          ];
+          for (const legDir of legacyCandidates) {
+            if (path.resolve(legDir).toLowerCase() === path.resolve(destMuseDir).toLowerCase()) continue;
+            const legJson = path.join(legDir, 'muse-studio.json');
+            if (!isFile(legJson)) continue;
+            const parsed = readJson(legJson);
+            const hasRealData = Boolean(
+              parsed && ((parsed.accounts || []).length > 0 || (parsed.proxies || []).length > 0 || (parsed.tasks || []).length > 0)
+            );
+            if (!hasRealData) continue;
+            fs.mkdirSync(destMuseDir, { recursive: true });
+            fs.cpSync(legDir, destMuseDir, { recursive: true, force: false, errorOnExist: false });
+            // Overwrite empty default muse-studio.json if present
+            fs.copyFileSync(legJson, destJson);
+            console.log(`[workspace] Migrated Muse Studio data from ${legDir} -> ${destMuseDir}`);
+            break;
+          }
+        }
+      } catch (err) {
+        console.warn('[workspace] Legacy Muse Studio migration skipped:', err?.message || err);
+      }
+    }
 
     const legacyConfig = readJson(path.join(userDataDir, 'ide-mcp-config.json')) || {};
     const legacySecrets = readJson(path.join(userDataDir, 'rev.secrets.json')) || {};
