@@ -1992,7 +1992,7 @@ class MuseBrowserDriver {
             return txt.length >= 12 && txt.length <= 600;
           });
           if (postBlocks.length) {
-            postAnchorText = [...new Set(postBlocks.slice(-8).map((el) => String(el.innerText || '').trim()))].join('\n').slice(0, 1200);
+            postAnchorText = [...new Set(postBlocks.slice(-8).map((el) => String(el.innerText || '').trim()))].join('\\n').slice(0, 1200);
           }
         }
         const alertSel = ${JSON.stringify(selectors.alertBanner || '[role="alert"]')};
