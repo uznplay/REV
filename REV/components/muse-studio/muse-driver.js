@@ -525,9 +525,26 @@ class MuseBrowserDriver {
     return false;
   }
 
+  async _loadUrlWithTimeout(win, url, timeoutMs = 35000) {
+    let navTimer = null;
+    try {
+      return await Promise.race([
+        win.loadURL(url),
+        new Promise((_, reject) => {
+          navTimer = setTimeout(() => {
+            try { win.webContents.stop(); } catch {}
+            reject(new Error(`ERR_TIMED_OUT loading '${url}' (${Math.round(timeoutMs / 1000)}s)`));
+          }, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (navTimer) clearTimeout(navTimer);
+    }
+  }
+
   async _gotoMuse(win, appUrl = DEFAULT_APP_URL) {
     const target = isMuseOrigin(appUrl, appUrl) ? appUrl : DEFAULT_APP_URL;
-    await win.loadURL(target);
+    await this._loadUrlWithTimeout(win, target, 35000);
     await sleep(1800);
     const cur = win.webContents.getURL();
     if (isAccountDetour(cur)) {
@@ -830,16 +847,16 @@ class MuseBrowserDriver {
 
       try {
         await Promise.all([
-          win.loadURL(settings.app_url || DEFAULT_APP_URL),
+          this._loadUrlWithTimeout(win, settings.app_url || DEFAULT_APP_URL, 35000),
           preSnapPromise,
         ]);
       } catch (loadErr) {
         const switched = await this._reportProxyFailure(account, loadErr);
         if (switched) {
           account = this.store.getAccount(account.id) || account;
-          slot = await this.acquireSlot(account, { visible: true, held: false });
+          slot = await this.acquireSlot(account, { visible: useVisible, held: false });
           win = slot.win;
-          await win.loadURL(settings.app_url || DEFAULT_APP_URL);
+          await this._loadUrlWithTimeout(win, settings.app_url || DEFAULT_APP_URL, 35000);
         } else {
           throw loadErr;
         }

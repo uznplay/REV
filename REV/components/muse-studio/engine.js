@@ -578,14 +578,23 @@ class MuseEngine extends EventEmitter {
           item.step = 'Đang khởi tạo…';
           const acc = this.store.getAccount(item.accountId);
           try {
-            const res = await this.driver.autoLoginWithMailbox(acc, {
-              isAborted: () => this._batchLogin.aborted,
-              visible,
-              onStep: (msg) => {
-                item.step = msg;
-                this._emitState();
-              },
-            });
+            let loginTimer = null;
+            const res = await Promise.race([
+              this.driver.autoLoginWithMailbox(acc, {
+                isAborted: () => this._batchLogin.aborted,
+                visible,
+                onStep: (msg) => {
+                  item.step = msg;
+                  this._emitState();
+                },
+              }),
+              new Promise((_, reject) => {
+                loginTimer = setTimeout(
+                  () => reject(new Error('ERR_TIMED_OUT: Quá thời gian đăng nhập (90s) — proxy chậm hoặc bị treo.')),
+                  90000
+                );
+              }),
+            ]).finally(() => { if (loginTimer) clearTimeout(loginTimer); });
             if (res.ok) {
               // Seed anti-rapid-fire cooldown right after login so the engine NEVER fires a video prompt 0.2s after OTP login!
               this.lastActivityByAccount[acc.id] = Date.now();
