@@ -1137,19 +1137,19 @@ class MuseEngine extends EventEmitter {
     const now = Date.now();
     if (now - (this._lastAutoLoginTriggerAt || 0) < 15000) return;
 
-    // Only auto-login reserve accounts when there are genuinely NO usable logged-in accounts left
-    // (not just because a healthy logged-in account is resting 25s between tasks!)
-    const hasHealthyLoggedIn = (accounts || []).some((a) => {
+    // Login exactly as many reserve accounts as needed to fill concurrent_accounts (capped by queued+active tasks!)
+    const usableLoggedIn = (accounts || []).filter((a) => {
       if (!a || a.enabled === false) return false;
       if (a.cookie_status !== 'ok') return false;
       if (a.quota_exhausted) return false;
       if (a.cooldown_until && Date.parse(a.cooldown_until) > now) return false;
       return true;
-    });
-    if (hasHealthyLoggedIn) return;
+    }).length;
+    const targetAccs = Math.min(maxAccs, this.queue.length + activeCount);
+    const missing = targetAccs - usableLoggedIn;
+    if (missing <= 0) return;
 
     const retryGapMs = 10 * 60 * 1000;
-    const needCount = Math.min(2, Math.max(1, maxAccs - activeCount));
     const candidates = (accounts || [])
       .filter((a) => {
         if (!a || a.enabled === false) return false;
@@ -1165,7 +1165,7 @@ class MuseEngine extends EventEmitter {
         const bPx = this.store.hasHealthyProxy(b) ? 0 : 1;
         return aPx - bPx;
       })
-      .slice(0, needCount);
+      .slice(0, missing);
 
     if (!candidates.length) return;
     this._lastAutoLoginTriggerAt = now;
@@ -1175,11 +1175,12 @@ class MuseEngine extends EventEmitter {
       email: a.email,
       mailbox_url: a.mailbox_url,
     }));
+    const loginConc = Math.min(3, candidates.length);
     this.log(
       'info',
-      `[Auto Login] Thiếu tài khoản khả dụng — tự động đăng nhập ${candidates.length} tài khoản dự phòng (${candidates.map((a) => a.name).join(', ')}) để chạy tiếp…`
+      `[Auto Login] Đang thiếu ${missing} TK để đạt ${targetAccs} luồng — tự động đăng nhập ${candidates.length} TK dự phòng (song song: ${loginConc}): ${candidates.map((a) => a.name).join(', ')}`
     );
-    this.startBatchLogin(entries, { concurrency: 1 }).catch((err) => {
+    this.startBatchLogin(entries, { concurrency: loginConc }).catch((err) => {
       this.log('warn', `[Auto Login] Không thể tự khởi động Batch Login: ${err?.message || err}`);
     });
   }
