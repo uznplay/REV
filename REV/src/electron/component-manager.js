@@ -97,12 +97,24 @@ function isComponentInstalled(dirName) {
   }
 }
 
+function getComponentVersion(dirName) {
+  try {
+    const manifestPath = path.join(workspace.paths.componentsDir, dirName, 'component.json');
+    if (!fs.existsSync(manifestPath)) return null;
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    return manifest?.version ? String(manifest.version) : null;
+  } catch {
+    return null;
+  }
+}
+
 function getComponentsStatus() {
   const items = COMPONENTS_CATALOG.map((c) => ({
     id: c.id,
     label: c.label,
     dir: c.dir,
     installed: isComponentInstalled(c.dir),
+    version: getComponentVersion(c.dir),
   }));
   return {
     ok: true,
@@ -234,11 +246,76 @@ async function startInstallComponents(targetId = 'all') {
   return { ok: true, started: true, count: targets.length };
 }
 
-async function syncMuseStudioIfNeeded() {
+let _onMuseUpdated = null;
+function setOnMuseUpdated(fn) {
+  _onMuseUpdated = typeof fn === 'function' ? fn : null;
+}
+
+async function fetchRemoteMuseMeta(comp) {
+  // 1) Try GitHub Releases API with cache-busting
+  try {
+    const relRes = await fetch(
+      `https://api.github.com/repos/uznplay/REV/releases/tags/${COMPONENTS_RELEASE_TAG}?t=${Date.now()}`,
+      {
+        cache: 'no-store',
+        headers: {
+          'User-Agent': 'REV-Browser/ComponentUpdater',
+          Accept: 'application/vnd.github+json',
+          'Cache-Control': 'no-cache',
+          Pragma: 'no-cache',
+        },
+      }
+    );
+    if (relRes.ok) {
+      const rel = await relRes.json();
+      const asset = (rel.assets || []).find((a) => a.name === comp.assetName);
+      if (asset) {
+        return {
+          updated_at: asset.updated_at || '',
+          size: Number(asset.size || 0),
+          source: 'github-api',
+        };
+      }
+    } else {
+      console.warn(`[component-manager] GitHub API HTTP ${relRes.status}, falling back to HEAD check.`);
+    }
+  } catch (err) {
+    console.warn('[component-manager] GitHub API check failed, falling back to HEAD:', err?.message || err);
+  }
+
+  // 2) Fallback: direct HEAD on release asset URL (no 60 req/hr API rate limit!)
+  try {
+    const headRes = await fetch(`${comp.url}?t=${Date.now()}`, {
+      method: 'HEAD',
+      redirect: 'follow',
+      cache: 'no-store',
+      headers: {
+        'User-Agent': 'REV-Browser/ComponentUpdater',
+        'Cache-Control': 'no-cache',
+      },
+    });
+    if (headRes.ok) {
+      const len = Number(headRes.headers.get('content-length') || 0);
+      const lastMod = headRes.headers.get('last-modified') || '';
+      const etag = headRes.headers.get('etag') || '';
+      if (len > 0 || lastMod || etag) {
+        return {
+          updated_at: lastMod || etag || '',
+          size: len,
+          etag,
+          source: 'head-fallback',
+        };
+      }
+    }
+  } catch {}
+  return null;
+}
+
+async function syncMuseStudioIfNeeded({ force = false } = {}) {
   try {
     const { app } = require('electron');
     // Only auto-sync external ~/.rev2/components/muse-studio in packaged builds so dev repo isn't overwritten
-    if (!app || !app.isPackaged) return { ok: true, skipped: 'dev' };
+    if (!force && (!app || !app.isPackaged)) return { ok: true, skipped: 'dev' };
     const comp = COMPONENTS_CATALOG.find((c) => c.id === 'muse-studio');
     if (!comp) return { ok: false };
     const destDir = path.join(workspace.paths.componentsDir, comp.dir);
@@ -246,26 +323,44 @@ async function syncMuseStudioIfNeeded() {
     const metaFile = path.join(destDir, '.release_meta.json');
     let curMeta = {};
     try { curMeta = JSON.parse(fs.readFileSync(metaFile, 'utf8')); } catch {}
-    const relRes = await fetch(`https://api.github.com/repos/uznplay/REV/releases/tags/${COMPONENTS_RELEASE_TAG}`, {
-      headers: { 'User-Agent': 'REV-Browser/ComponentUpdater', Accept: 'application/vnd.github+json' },
-    });
-    if (!relRes.ok) return { ok: false };
-    const rel = await relRes.json();
-    const asset = (rel.assets || []).find((a) => a.name === comp.assetName);
-    if (!asset) return { ok: false };
-    if (curMeta.updated_at === asset.updated_at && curMeta.size === asset.size) {
-      return { ok: true, upToDate: true };
+    const remote = await fetchRemoteMuseMeta(comp);
+    if (!remote) return { ok: false, error: 'Cannot reach GitHub release metadata' };
+
+    const sameSize = remote.size > 0 && Number(curMeta.size || 0) === remote.size;
+    const sameStamp = remote.updated_at && (curMeta.updated_at === remote.updated_at || curMeta.etag === remote.updated_at);
+    if (!force && sameSize && (sameStamp || remote.source === 'head-fallback')) {
+      return { ok: true, upToDate: true, version: getComponentVersion(comp.dir) };
     }
+
     await installOneComponent(comp);
-    fs.writeFileSync(metaFile, JSON.stringify({ updated_at: asset.updated_at, size: asset.size, synced_at: new Date().toISOString() }, null, 2));
-    return { ok: true, updated: true };
+    fs.writeFileSync(
+      metaFile,
+      JSON.stringify(
+        {
+          updated_at: remote.updated_at || curMeta.updated_at || '',
+          size: remote.size || curMeta.size || 0,
+          etag: remote.etag || '',
+          version: getComponentVersion(comp.dir) || '',
+          synced_at: new Date().toISOString(),
+          source: remote.source,
+        },
+        null,
+        2
+      )
+    );
+    const newVersion = getComponentVersion(comp.dir);
+    console.log(`[component-manager] Muse Studio synced -> v${newVersion || '?'} (${remote.source})`);
+    if (_onMuseUpdated) {
+      try { _onMuseUpdated({ destDir, version: newVersion }); } catch {}
+    }
+    return { ok: true, updated: true, version: newVersion };
   } catch (err) {
     console.warn('[component-manager] syncMuseStudioIfNeeded failed:', err?.message || err);
     return { ok: false, error: err?.message || String(err) };
   }
 }
 
-const _autoSyncTimer = setTimeout(() => { syncMuseStudioIfNeeded().catch(() => {}); }, 3500);
+const _autoSyncTimer = setTimeout(() => { syncMuseStudioIfNeeded().catch(() => {}); }, 1500);
 if (_autoSyncTimer.unref) _autoSyncTimer.unref();
 
 module.exports = {
@@ -274,4 +369,5 @@ module.exports = {
   getComponentsStatus,
   startInstallComponents,
   syncMuseStudioIfNeeded,
+  setOnMuseUpdated,
 };

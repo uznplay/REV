@@ -7,10 +7,23 @@ const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/ser
 const { registerRevBrowserTools, REV_MCP_INSTRUCTIONS } = require('../rev-mcp-tools');
 const { workspace } = require('../platform/workspace');
 const { checkForUpdates, getDownloadProgress, downloadAndLaunchUpdate, applyLightweightUpdate, gitPullUpdate } = require('./github-updater');
-const { getComponentsStatus, startInstallComponents } = require('./component-manager');
+const { getComponentsStatus, startInstallComponents, setOnMuseUpdated } = require('./component-manager');
 
 let __museStudioCache;
 let __museStudioError = null;
+function invalidateMuseStudioCache(compDir) {
+  __museStudioCache = null;
+  __museStudioError = null;
+  if (!compDir) return;
+  const norm = path.resolve(compDir).toLowerCase() + path.sep;
+  for (const key of Object.keys(require.cache)) {
+    if (key.toLowerCase().startsWith(norm)) {
+      delete require.cache[key];
+    }
+  }
+  console.log('[muse-studio] Cleared module cache after update:', compDir);
+}
+setOnMuseUpdated(({ destDir }) => invalidateMuseStudioCache(destDir));
 function getOptionalMuseStudio() {
   if (__museStudioCache) return __museStudioCache;
   try {
