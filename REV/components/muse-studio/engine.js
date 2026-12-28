@@ -1687,18 +1687,21 @@ class MuseEngine extends EventEmitter {
       return true;
     });
     if (!accounts.length) return null;
-    // Prefer accounts with healthy proxy first, then video-limited (free up fresh accounts for video!)
-    const sorted = [...accounts].sort((a, b) => {
-      const aPx = this.store.hasHealthyProxy(a) ? 0 : 1;
-      const bPx = this.store.hasHealthyProxy(b) ? 0 : 1;
-      if (aPx !== bPx) return aPx - bPx;
-      const aLim = a.quota_exhausted ? 0 : 1;
-      const bLim = b.quota_exhausted ? 0 : 1;
-      return aLim - bLim;
-    });
-    this._chatCursor = (Number(this._chatCursor) || 0) % sorted.length;
-    const picked = sorted[this._chatCursor];
-    this._chatCursor = (this._chatCursor + 1) % sorted.length;
+    // Strict tier priority:
+    //  Tier 0: healthy proxy + video-weekly-limited (best sub-agent worker, saves fresh video accounts!)
+    //  Tier 1: healthy proxy + fresh
+    //  Tier 2: no healthy proxy fallback
+    const tierOf = (a) => {
+      const hasPx = this.store.hasHealthyProxy(a);
+      if (hasPx && a.quota_exhausted) return 0;
+      if (hasPx) return 1;
+      return 2;
+    };
+    const bestTier = Math.min(...accounts.map(tierOf));
+    const pool = accounts.filter((a) => tierOf(a) === bestTier);
+    this._chatCursor = (Number(this._chatCursor) || 0) % pool.length;
+    const picked = pool[this._chatCursor];
+    this._chatCursor = (this._chatCursor + 1) % pool.length;
     return picked;
   }
 
