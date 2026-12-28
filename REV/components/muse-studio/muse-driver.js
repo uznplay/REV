@@ -2229,6 +2229,104 @@ class MuseBrowserDriver {
     return freshFull.length ? freshFull : previewUrls;
   }
 
+  /**
+   * muse2api-style session verification + VM wake API (runs strictly through the account's own
+   * Electron session so it inherits exact cookies & proxy with zero real-IP leak).
+   */
+  async _ensureSessionAndWakeVm(win, account) {
+    const ses = win?.webContents?.session;
+    if (!ses || typeof ses.fetch !== 'function') return { ok: true, skipped: true };
+    const fetchJson = async (url, opts = {}) => {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 10000);
+      try {
+        const res = await ses.fetch(url, {
+          ...opts,
+          signal: ctrl.signal,
+          headers: {
+            Accept: 'application/json',
+            Origin: 'https://muse.ai',
+            Referer: 'https://muse.ai/thread/new',
+            ...(opts.headers || {}),
+          },
+        });
+        let body = {};
+        if (String(res.headers.get('content-type') || '').includes('application/json')) {
+          body = await res.json().catch(() => ({}));
+        }
+        return { status: res.status, ok: res.ok, body };
+      } finally {
+        clearTimeout(t);
+      }
+    };
+    try {
+      const sess = await fetchJson('https://muse.ai/api/session');
+      if (sess.status === 401 || sess.status === 403) {
+        this.store.updateAccount(account.id, {
+          cookie_status: 'logged_out',
+          cookie_checked_at: new Date().toISOString(),
+          note: `Session hết hạn (HTTP ${sess.status})`,
+        });
+        this.closeAccount(account.id);
+        const err = new Error(`Session Muse hết hạn (HTTP ${sess.status}) — cần đăng nhập lại.`);
+        err.code = 'ACCOUNT_DETOUR';
+        err.failover = true;
+        throw err;
+      }
+      const vmId = sess.body?.vm_id;
+      let vmState = String(sess.body?.vm_state || '').toUpperCase();
+      if (vmId && vmState && vmState !== 'RUNNING' && vmState !== 'DISABLED') {
+        const uuid = typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+        this.log('info', `[${account.name}] Đang đánh thức container Muse (${vmState} → RUNNING)…`);
+        await fetchJson('https://muse.ai/api/hatch/vm/wake', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ vm_id: vmId, retry_count: 0, connect_attempt_id: uuid }),
+        }).catch(() => {});
+        const wakeDeadline = Date.now() + 14000;
+        while (Date.now() < wakeDeadline) {
+          await sleep(2000);
+          const poll = await fetchJson('https://muse.ai/api/session').catch(() => null);
+          if (poll?.ok && poll.body?.vm_state) {
+            vmState = String(poll.body.vm_state).toUpperCase();
+            if (vmState === 'RUNNING') {
+              this.log('info', `[${account.name}] Container Muse đã sẵn sàng (RUNNING).`);
+              break;
+            }
+          }
+        }
+      }
+      return { ok: true, vmId, vmState };
+    } catch (err) {
+      if (err?.code === 'ACCOUNT_DETOUR') throw err;
+      return { ok: true, skipped: true };
+    }
+  }
+
+  /**
+   * muse2api DENY_APPROVALS: automatically click Deny on inline public-link/file approval cards
+   * so generation never blocks waiting for user confirmation and results stay private.
+   */
+  async _denyInlineApprovals(win) {
+    return this._eval(
+      win,
+      `(() => {
+        const denied = [];
+        for (const card of document.querySelectorAll('[data-testid="hatch-inline-approval-card"]')) {
+          const btn = [...card.querySelectorAll('button,[role=button]')]
+            .find((b) => /^(deny|decline|reject|don.t allow|từ chối|không cho phép)$/i.test((b.innerText || '').trim()));
+          if (btn && !btn.disabled) {
+            btn.click();
+            denied.push(card.getAttribute('aria-label') || 'approval request');
+          }
+        }
+        return denied;
+      })()`
+    ).catch(() => []);
+  }
+
   async _tryAutoApprove(win, selectors) {
     return this._eval(
       win,
@@ -2418,6 +2516,9 @@ class MuseBrowserDriver {
         err.failover = true;
         throw err;
       }
+
+      // Pre-flight session verify & VM wake via Muse API (through account's own proxy/cookies)
+      await this._ensureSessionAndWakeVm(win, account);
 
       // Open a clean, EMPTY /thread/new via Next.js router first (muse2api SOFT_NEW_THREAD pattern)
       // — eliminates workspace disconnects & guarantees ZERO old videos/images/limit cards in the DOM!
@@ -2621,6 +2722,11 @@ class MuseBrowserDriver {
           throw err;
         }
 
+        // muse2api pattern: deny inline public-link/file approval cards so tasks never stall & stay private
+        const deniedCards = await this._denyInlineApprovals(win);
+        if (Array.isArray(deniedCards) && deniedCards.length > 0) {
+          this.log('info', `[${account.name}] Tự từ chối thẻ công khai (${deniedCards.join(', ')}) cho ${task.name}`);
+        }
         if (settings.auto_approve !== false) {
           const approved = await this._tryAutoApprove(win, selectors);
           if (approved) {
