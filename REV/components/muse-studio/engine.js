@@ -560,7 +560,7 @@ class MuseEngine extends EventEmitter {
     this.log('info', `Bắt đầu Auto Batch Login cho ${items.length} tài khoản (song song: ${concurrency}).`);
     this._emitState();
 
-    const workers = Math.max(1, Math.min(3, Number(concurrency) || 1));
+    const workers = Math.max(1, Math.min(10, Number(concurrency) || 1));
 
     (async () => {
       let usedHmaInBatch = false;
