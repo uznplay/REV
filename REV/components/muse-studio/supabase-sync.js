@@ -232,6 +232,13 @@ class SupabaseSyncClient {
       row.cookies_updated_at = new Date().toISOString();
       row.cookie_count = exportedCookies.length;
       cookiesAttached = true;
+    } else if (
+      this._hasCookiesColumn &&
+      (row.cookie_status === 'logged_out' || row.cookie_status === 'invalid' || row.cookie_status === 'checkpoint')
+    ) {
+      // Clear stale dead cookies on Supabase so neither this machine nor other machines loop re-importing dead cookies!
+      row.cookies_json = null;
+      row.cookies_updated_at = null;
     }
     try {
       await this._req('/rest/v1/muse_accounts?on_conflict=email', {
@@ -633,11 +640,12 @@ class SupabaseSyncClient {
           }
         }
 
-        // Queue on-demand cookie fetch ONLY when DB has cookies & local is missing them (or remote is newer)
+        // Queue on-demand cookie fetch ONLY when DB row is actively 'ok' with valid cookies
+        // (never re-import dead cookies from a logged_out/invalid/checkpoint row!)
         if (
           this.driver &&
           typeof this.driver.importCookies === 'function' &&
-          ra.cookie_status !== 'checkpoint' &&
+          ra.cookie_status === 'ok' &&
           (ra.has_cookies === true || (Array.isArray(ra.cookies_json) && ra.cookies_json.length > 0))
         ) {
           const remoteTs = ra.cookies_updated_at ? Date.parse(ra.cookies_updated_at) : 0;
