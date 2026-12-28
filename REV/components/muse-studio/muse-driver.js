@@ -475,21 +475,40 @@ class MuseBrowserDriver {
     return win.webContents.executeJavaScript(js, true);
   }
 
+  async _isLoggedOutLanding(win) {
+    if (!win || win.isDestroyed()) return false;
+    return this._eval(
+      win,
+      `(() => {
+        const hasComposer = Boolean(document.querySelector('textarea, [contenteditable="true"][role="textbox"], [data-testid*="composer"] textarea, [data-testid*="chat-input"]'));
+        if (hasComposer) return false;
+        const loginInput = document.querySelector('input[placeholder*="Số di động hoặc email" i], input[aria-label*="Số di động hoặc email" i], input[placeholder*="Mobile number or email" i], input[aria-label*="Mobile number or email" i], input[placeholder*="email" i][type="text"]');
+        const bodyTxt = (document.body?.innerText || '').slice(0, 1200);
+        const hasLoginHeading = /đăng nhập hoặc tạo tài khoản|log in or sign up|sign in to continue|your personal ai agent from meta/i.test(bodyTxt);
+        return Boolean(loginInput && hasLoginHeading);
+      })()`
+    ).catch(() => false);
+  }
+
   async _ensureLayoutPainted(win, selector = null) {
     if (!win || win.isDestroyed()) return false;
     for (let i = 0; i < 16; i += 1) {
-      const ok = await this._eval(
+      const state = await this._eval(
         win,
         `(() => {
           const sel = ${JSON.stringify(selector)};
           const list = sel ? [...document.querySelectorAll(sel)] : [...document.querySelectorAll('textarea, [contenteditable="true"], button')];
-          return list.some((el) => {
-            const r = el.getBoundingClientRect();
-            return r.width > 0 && r.height > 0;
-          });
+          if (list.some((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; })) {
+            return 'ready';
+          }
+          const hasLoginInput = Boolean(document.querySelector('input[placeholder*="Số di động hoặc email" i], input[aria-label*="Số di động hoặc email" i], input[placeholder*="Mobile number or email" i], input[aria-label*="Mobile number or email" i]'));
+          const bodyTxt = (document.body?.innerText || '').slice(0, 800);
+          if (hasLoginInput && /đăng nhập hoặc tạo tài khoản|log in or sign up/i.test(bodyTxt)) return 'logged_out';
+          return 'waiting';
         })()`
-      ).catch(() => false);
-      if (ok) return true;
+      ).catch(() => 'waiting');
+      if (state === 'ready') return true;
+      if (state === 'logged_out') return false;
       if (i === 1 || i === 4) {
         try {
           const [x, y] = win.getPosition();
@@ -514,6 +533,9 @@ class MuseBrowserDriver {
       return { ok: false, detour: detourWhere(cur), url: cur };
     }
     await this._ensureLayoutPainted(win, 'textarea, [contenteditable="true"]');
+    if (await this._isLoggedOutLanding(win)) {
+      return { ok: false, detour: 'login', url: cur };
+    }
     return { ok: true, url: cur };
   }
 
