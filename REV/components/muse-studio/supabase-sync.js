@@ -1,0 +1,496 @@
+'use strict';
+
+/**
+ * Supabase real-time shared state client for Muse Studio.
+ * - Stores accounts, proxies, health scores, limits, region restrictions & cooldown timestamps
+ *   in a central Supabase PostgreSQL DB shared across multiple machines.
+ * - Zero external dependencies (uses Node built-in `fetch`).
+ * - Security: NEVER hardcode or commit the Supabase Key. Only the default URL is in source.
+ */
+
+const os = require('os');
+
+const DEFAULT_SUPABASE_URL = 'https://ypgvnzjbftdjuhciupzq.supabase.co';
+
+function proxyKeyOf(p) {
+  if (!p || !p.host || !p.port) return '';
+  return `${String(p.host).trim().toLowerCase()}:${Number(p.port)}`;
+}
+
+function inferLimitType(acc) {
+  if (!acc) return 'none';
+  if (acc.cookie_status === 'checkpoint') return 'checkpoint';
+  const cd = acc.cooldown_until ? Date.parse(acc.cooldown_until) : 0;
+  if (!cd || cd <= Date.now()) return 'none';
+  const r = String(acc.cooldown_reason || acc.quota_text || '').toLowerCase();
+  if (/weekly|tuần|7 ngày/.test(r)) return 'weekly';
+  if (/daily|24h|ngày/.test(r)) return 'daily';
+  if (/hourly|65p|giờ|rate/.test(r)) return 'hourly';
+  if (/hạn chế|vùng|region|không hỗ trợ|unsupported/.test(r)) return 'restriction';
+  return acc.quota_exhausted ? 'weekly' : 'none';
+}
+
+function computeProxyScore(p) {
+  if (!p || p.status === 'dead') return 0;
+  const ce = Number(p.consecutive_errors || 0);
+  const lat = Number(p.latency_ms || 0);
+  let score = 100 - ce * 20;
+  if (lat > 4000) score -= 20;
+  else if (lat > 2000) score -= 10;
+  if (p.is_hosting) score -= 10;
+  return Math.max(5, Math.min(100, score));
+}
+
+class SupabaseSyncClient {
+  constructor({ store, log }) {
+    this.store = store;
+    this.log = log || (() => {});
+    this.machineName = os.hostname() || 'unknown-pc';
+    this.lastSyncAt = null;
+    this.lastError = '';
+    this.connected = false;
+    this.remoteCounts = { accounts: 0, proxies: 0 };
+    this._syncTimer = null;
+    this._pushQueue = new Set();
+    this._pushTimer = null;
+    this._syncing = false;
+  }
+
+  getConfig() {
+    const s = this.store.getSettings();
+    const url = String(s.supabase_url || DEFAULT_SUPABASE_URL).trim().replace(/\/+$/, '');
+    const key = String(s.supabase_key || '').trim();
+    const enabled = s.supabase_enabled !== false && Boolean(url && key);
+    return { url, key, enabled };
+  }
+
+  getStatus() {
+    const cfg = this.getConfig();
+    return {
+      configured: Boolean(cfg.url && cfg.key),
+      enabled: cfg.enabled,
+      connected: this.connected,
+      url: cfg.url,
+      hasKey: Boolean(cfg.key),
+      lastSyncAt: this.lastSyncAt,
+      lastError: this.lastError,
+      remoteCounts: { ...this.remoteCounts },
+      machineName: this.machineName,
+    };
+  }
+
+  _headers(key, extra = {}) {
+    return {
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      'Content-Type': 'application/json',
+      ...extra,
+    };
+  }
+
+  async _req(path, { method = 'GET', body, prefer, timeoutMs = 12000 } = {}) {
+    const cfg = this.getConfig();
+    if (!cfg.url || !cfg.key) {
+      throw new Error('Chưa nhập Supabase Key trong Cài đặt.');
+    }
+    const headers = this._headers(cfg.key, prefer ? { Prefer: prefer } : {});
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetch(`${cfg.url}${path}`, {
+        method,
+        headers,
+        body: body ? JSON.stringify(body) : undefined,
+        signal: ctrl.signal,
+      });
+      const text = await res.text();
+      let json = null;
+      try { json = text ? JSON.parse(text) : null; } catch {}
+      if (!res.ok) {
+        const msg = json?.message || json?.hint || text.slice(0, 180) || `HTTP ${res.status}`;
+        throw new Error(msg);
+      }
+      return json;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async testConnection() {
+    try {
+      const cfg = this.getConfig();
+      if (!cfg.key) {
+        this.connected = false;
+        this.lastError = 'Chưa nhập Supabase Key.';
+        return { ok: false, error: this.lastError, ...this.getStatus() };
+      }
+      const accs = await this._req('/rest/v1/muse_accounts_live?select=email&limit=1');
+      const pxs = await this._req('/rest/v1/muse_proxies?select=proxy_key&limit=1');
+      this.connected = true;
+      this.lastError = '';
+      await this.pullAll({ silent: true });
+      return {
+        ok: true,
+        sampleAccounts: Array.isArray(accs) ? accs.length : 0,
+        sampleProxies: Array.isArray(pxs) ? pxs.length : 0,
+        ...this.getStatus(),
+      };
+    } catch (err) {
+      this.connected = false;
+      this.lastError = err?.message || String(err);
+      return { ok: false, error: this.lastError, ...this.getStatus() };
+    }
+  }
+
+  async upsertProxy(proxy) {
+    const cfg = this.getConfig();
+    if (!cfg.enabled || !proxy) return false;
+    const pkey = proxyKeyOf(proxy);
+    if (!pkey) return false;
+    const row = {
+      proxy_key: pkey,
+      name: String(proxy.name || pkey),
+      scheme: String(proxy.scheme || 'http'),
+      host: String(proxy.host),
+      port: Number(proxy.port),
+      username: String(proxy.username || ''),
+      password: String(proxy.password || ''),
+      status: String(proxy.status || 'unknown'),
+      latency_ms: Number(proxy.latency_ms || 0),
+      score: computeProxyScore(proxy),
+      error_count: Number(proxy.error_count || 0),
+      consecutive_errors: Number(proxy.consecutive_errors || 0),
+      last_error: String(proxy.last_error || '').slice(0, 240),
+      country: String(proxy.country || ''),
+      last_checked_at: proxy.last_checked_at || null,
+    };
+    await this._req('/rest/v1/muse_proxies?on_conflict=proxy_key', {
+      method: 'POST',
+      body: row,
+      prefer: 'resolution=merge-duplicates,return=minimal',
+    });
+    return true;
+  }
+
+  async upsertAccount(account) {
+    const cfg = this.getConfig();
+    if (!cfg.enabled || !account || !account.email) return false;
+    const px = account.proxy_id ? this.store.getProxy(account.proxy_id) : null;
+    const pkey = px ? proxyKeyOf(px) : null;
+    const row = {
+      email: String(account.email).trim().toLowerCase(),
+      name: String(account.name || account.email.split('@')[0]),
+      mailbox_url: String(account.mailbox_url || ''),
+      enabled: account.enabled !== false,
+      proxy_key: pkey,
+      cookie_status: String(account.cookie_status || 'unknown'),
+      cookie_count: Number(account.cookie_count || 0),
+      quota_percent: Number(account.quota_percent || 0),
+      quota_text: String(account.quota_text || '').slice(0, 200),
+      quota_reset: String(account.quota_reset || '').slice(0, 60),
+      quota_exhausted: Boolean(account.quota_exhausted),
+      limit_type: inferLimitType(account),
+      cooldown_until: account.cooldown_until || null,
+      cooldown_reason: String(account.cooldown_reason || '').slice(0, 240),
+      stats_done: Number(account.stats_done || 0),
+      stats_error: Number(account.stats_error || 0),
+      consecutive_errors: Number(account.consecutive_errors || 0),
+      note: String(account.note || '').slice(0, 240),
+      last_machine: this.machineName,
+    };
+    await this._req('/rest/v1/muse_accounts?on_conflict=email', {
+      method: 'POST',
+      body: row,
+      prefer: 'resolution=merge-duplicates,return=minimal',
+    });
+    return true;
+  }
+
+  schedulePushAccount(accountId) {
+    const cfg = this.getConfig();
+    if (!cfg.enabled || !accountId) return;
+    this._pushQueue.add(`acc:${accountId}`);
+    this._flushSoon();
+  }
+
+  schedulePushProxy(proxyId) {
+    const cfg = this.getConfig();
+    if (!cfg.enabled || !proxyId) return;
+    this._pushQueue.add(`px:${proxyId}`);
+    this._flushSoon();
+  }
+
+  _flushSoon() {
+    if (this._pushTimer) return;
+    this._pushTimer = setTimeout(async () => {
+      this._pushTimer = null;
+      const items = [...this._pushQueue];
+      this._pushQueue.clear();
+      for (const token of items) {
+        try {
+          if (token.startsWith('px:')) {
+            const p = this.store.getProxy(token.slice(3));
+            if (p) await this.upsertProxy(p);
+          } else if (token.startsWith('acc:')) {
+            const a = this.store.getAccount(token.slice(4));
+            if (a) await this.upsertAccount(a);
+          }
+        } catch (err) {
+          this.lastError = err?.message || String(err);
+        }
+      }
+    }, 800);
+    if (this._pushTimer.unref) this._pushTimer.unref();
+  }
+
+  async pushAllLocal() {
+    const cfg = this.getConfig();
+    if (!cfg.url || !cfg.key) throw new Error('Chưa nhập Supabase Key.');
+    const proxies = this.store.listProxies();
+    const accounts = this.store.listAccounts().filter((a) => a.email);
+    let pushedPx = 0;
+    let pushedAcc = 0;
+
+    // Push proxies first (FK target) in chunks of 100
+    for (let i = 0; i < proxies.length; i += 100) {
+      const chunk = proxies.slice(i, i + 100).map((p) => ({
+        proxy_key: proxyKeyOf(p),
+        name: String(p.name || proxyKeyOf(p)),
+        scheme: String(p.scheme || 'http'),
+        host: String(p.host),
+        port: Number(p.port),
+        username: String(p.username || ''),
+        password: String(p.password || ''),
+        status: String(p.status || 'unknown'),
+        latency_ms: Number(p.latency_ms || 0),
+        score: computeProxyScore(p),
+        error_count: Number(p.error_count || 0),
+        consecutive_errors: Number(p.consecutive_errors || 0),
+        last_error: String(p.last_error || '').slice(0, 240),
+        country: String(p.country || ''),
+        last_checked_at: p.last_checked_at || null,
+      })).filter((r) => r.proxy_key);
+      if (!chunk.length) continue;
+      await this._req('/rest/v1/muse_proxies?on_conflict=proxy_key', {
+        method: 'POST',
+        body: chunk,
+        prefer: 'resolution=merge-duplicates,return=minimal',
+      });
+      pushedPx += chunk.length;
+    }
+
+    const pxById = Object.fromEntries(proxies.map((p) => [p.id, p]));
+    // Push accounts in chunks of 100
+    for (let i = 0; i < accounts.length; i += 100) {
+      const chunk = accounts.slice(i, i + 100).map((a) => {
+        const px = a.proxy_id ? pxById[a.proxy_id] : null;
+        return {
+          email: String(a.email).trim().toLowerCase(),
+          name: String(a.name || a.email.split('@')[0]),
+          mailbox_url: String(a.mailbox_url || ''),
+          enabled: a.enabled !== false,
+          proxy_key: px ? proxyKeyOf(px) : null,
+          cookie_status: String(a.cookie_status || 'unknown'),
+          cookie_count: Number(a.cookie_count || 0),
+          quota_percent: Number(a.quota_percent || 0),
+          quota_text: String(a.quota_text || '').slice(0, 200),
+          quota_reset: String(a.quota_reset || '').slice(0, 60),
+          quota_exhausted: Boolean(a.quota_exhausted),
+          limit_type: inferLimitType(a),
+          cooldown_until: a.cooldown_until || null,
+          cooldown_reason: String(a.cooldown_reason || '').slice(0, 240),
+          stats_done: Number(a.stats_done || 0),
+          stats_error: Number(a.stats_error || 0),
+          consecutive_errors: Number(a.consecutive_errors || 0),
+          note: String(a.note || '').slice(0, 240),
+          last_machine: this.machineName,
+        };
+      });
+      if (!chunk.length) continue;
+      await this._req('/rest/v1/muse_accounts?on_conflict=email', {
+        method: 'POST',
+        body: chunk,
+        prefer: 'resolution=merge-duplicates,return=minimal',
+      });
+      pushedAcc += chunk.length;
+    }
+
+    this.connected = true;
+    this.lastError = '';
+    this.lastSyncAt = new Date().toISOString();
+    this.remoteCounts = { accounts: pushedAcc, proxies: pushedPx };
+    this.log('success', `[Supabase] Đã đẩy ${pushedAcc} tài khoản và ${pushedPx} proxy lên DB.`);
+    return { ok: true, pushedAccounts: pushedAcc, pushedProxies: pushedPx, ...this.getStatus() };
+  }
+
+  async pullAll({ silent = false } = {}) {
+    const cfg = this.getConfig();
+    if (!cfg.enabled || this._syncing) return { ok: false, skipped: true };
+    this._syncing = true;
+    try {
+      // Trigger server-side cooldown reset before reading (safe if pg_cron disabled)
+      await this._req('/rest/v1/rpc/reset_expired_muse_cooldowns', { method: 'POST', body: {} }).catch(() => {});
+
+      const [remoteProxies, remoteAccounts] = await Promise.all([
+        this._req('/rest/v1/muse_proxies?select=*&limit=5000'),
+        this._req('/rest/v1/muse_accounts_live?select=*&limit=5000'),
+      ]);
+
+      const pxByKey = new Map();
+      for (const localPx of this.store.listProxies()) {
+        const k = proxyKeyOf(localPx);
+        if (k) pxByKey.set(k, localPx);
+      }
+
+      let changed = false;
+      for (const rp of (remoteProxies || [])) {
+        const local = pxByKey.get(rp.proxy_key);
+        if (!local) {
+          this.store.data.seq.proxy += 1;
+          const created = {
+            id: `px_${this.store.data.seq.proxy}_${Math.random().toString(16).slice(2, 10)}`,
+            name: rp.name || rp.proxy_key,
+            scheme: rp.scheme || 'http',
+            host: rp.host,
+            port: Number(rp.port),
+            username: rp.username || '',
+            password: rp.password || '',
+            status: rp.status || 'unknown',
+            latency_ms: Number(rp.latency_ms || 0),
+            score: Number(rp.score ?? 100),
+            error_count: Number(rp.error_count || 0),
+            consecutive_errors: Number(rp.consecutive_errors || 0),
+            last_error: rp.last_error || '',
+            country: rp.country || '',
+            last_checked_at: rp.last_checked_at || null,
+            updated_at: rp.updated_at || new Date().toISOString(),
+          };
+          this.store.data.proxies.push(created);
+          pxByKey.set(rp.proxy_key, created);
+          changed = true;
+        } else {
+          const patch = {
+            status: rp.status || local.status,
+            latency_ms: Number(rp.latency_ms ?? local.latency_ms ?? 0),
+            score: Number(rp.score ?? local.score ?? 100),
+            error_count: Number(rp.error_count ?? local.error_count ?? 0),
+            consecutive_errors: Number(rp.consecutive_errors ?? local.consecutive_errors ?? 0),
+            last_error: rp.last_error ?? local.last_error ?? '',
+            country: rp.country ?? local.country ?? '',
+          };
+          if (
+            local.status !== patch.status ||
+            local.score !== patch.score ||
+            local.consecutive_errors !== patch.consecutive_errors
+          ) {
+            Object.assign(local, patch);
+            changed = true;
+          }
+        }
+      }
+
+      const accByEmail = new Map();
+      for (const localAcc of this.store.listAccounts()) {
+        if (localAcc.email) accByEmail.set(String(localAcc.email).trim().toLowerCase(), localAcc);
+      }
+
+      for (const ra of (remoteAccounts || [])) {
+        const em = String(ra.email || '').trim().toLowerCase();
+        if (!em) continue;
+        const mappedPx = ra.proxy_key ? pxByKey.get(ra.proxy_key) : null;
+        const local = accByEmail.get(em);
+        if (!local) {
+          this.store.data.seq.account += 1;
+          const id = `acc_${this.store.data.seq.account}_${Math.random().toString(16).slice(2, 10)}`;
+          const created = {
+            id,
+            stt: this.store.data.seq.account,
+            name: ra.name || em.split('@')[0],
+            email: em,
+            mailbox_url: ra.mailbox_url || '',
+            enabled: ra.enabled !== false,
+            partition: `persist:muse_${id}`,
+            proxy_id: mappedPx ? mappedPx.id : null,
+            cookie_status: ra.cookie_status || 'unknown',
+            cookie_count: Number(ra.cookie_count || 0),
+            quota_percent: Number(ra.quota_percent || 0),
+            quota_text: ra.quota_text || '',
+            quota_reset: ra.quota_reset || '',
+            quota_exhausted: Boolean(ra.quota_exhausted),
+            limit_type: ra.limit_type || 'none',
+            cooldown_until: ra.cooldown_until || null,
+            cooldown_reason: ra.cooldown_reason || '',
+            stats_done: Number(ra.stats_done || 0),
+            stats_error: Number(ra.stats_error || 0),
+            consecutive_errors: Number(ra.consecutive_errors || 0),
+            note: ra.note || '',
+            created_at: new Date().toISOString(),
+            updated_at: ra.updated_at || new Date().toISOString(),
+          };
+          this.store.data.accounts.push(created);
+          accByEmail.set(em, created);
+          changed = true;
+        } else {
+          // Real-time authority for shared status/cooldown/limit/proxy fields!
+          // Preserve local session partition & keep local cookie_status='ok' if this machine has active cookies.
+          const remoteCd = ra.cooldown_until || null;
+          const remoteExhausted = Boolean(ra.quota_exhausted);
+          if (
+            local.cooldown_until !== remoteCd ||
+            local.quota_exhausted !== remoteExhausted ||
+            local.cooldown_reason !== (ra.cooldown_reason || '') ||
+            local.limit_type !== (ra.limit_type || 'none') ||
+            (mappedPx && local.proxy_id !== mappedPx.id)
+          ) {
+            local.cooldown_until = remoteCd;
+            local.cooldown_reason = ra.cooldown_reason || '';
+            local.quota_exhausted = remoteExhausted;
+            local.quota_percent = Number(ra.quota_percent ?? local.quota_percent ?? 0);
+            local.quota_text = ra.quota_text || local.quota_text || '';
+            local.limit_type = ra.limit_type || 'none';
+            if (mappedPx) local.proxy_id = mappedPx.id;
+            changed = true;
+          }
+        }
+      }
+
+      if (changed) this.store.save();
+      this.connected = true;
+      this.lastError = '';
+      this.lastSyncAt = new Date().toISOString();
+      this.remoteCounts = {
+        accounts: (remoteAccounts || []).length,
+        proxies: (remoteProxies || []).length,
+      };
+      if (!silent) {
+        this.log('info', `[Supabase] Đồng bộ xong: ${this.remoteCounts.accounts} TK, ${this.remoteCounts.proxies} proxy.`);
+      }
+      return { ok: true, changed, ...this.getStatus() };
+    } catch (err) {
+      this.connected = false;
+      this.lastError = err?.message || String(err);
+      return { ok: false, error: this.lastError };
+    } finally {
+      this._syncing = false;
+    }
+  }
+
+  startBackgroundSync(intervalMs = 20000) {
+    if (this._syncTimer) return;
+    this._syncTimer = setInterval(() => {
+      const cfg = this.getConfig();
+      if (cfg.enabled) {
+        this.pullAll({ silent: true }).catch(() => {});
+      }
+    }, intervalMs);
+    if (this._syncTimer.unref) this._syncTimer.unref();
+    // Initial pull after 2s
+    const init = setTimeout(() => {
+      const cfg = this.getConfig();
+      if (cfg.enabled) this.pullAll({ silent: true }).catch(() => {});
+    }, 2000);
+    if (init.unref) init.unref();
+  }
+}
+
+module.exports = { SupabaseSyncClient, DEFAULT_SUPABASE_URL };

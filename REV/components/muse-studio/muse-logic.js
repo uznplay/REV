@@ -70,6 +70,9 @@ const DEFAULT_SETTINGS = {
   hma_country: 'ca',
   hma_auto_disconnect: true, // Tự tắt HMA khi xong đợt fallback / trước khi chạy Proxy để không kẹt proxy toàn máy
   hma_rotate_every_tasks: 6, // Tự xoay IP/thành phố Canada sau mỗi N tác vụ trên HMA
+  supabase_url: 'https://ypgvnzjbftdjuhciupzq.supabase.co',
+  supabase_key: '', // KHÔNG lưu key trong git — người dùng tự nhập trong tab Cài đặt
+  supabase_enabled: true,
   selectors: '{}',
   ffmpeg_path: 'ffmpeg',
   ...DEFAULT_TEMPLATES,

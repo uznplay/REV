@@ -546,6 +546,21 @@ function getMuseComponentVersion() {
         sendJson(res, out.ok ? 200 : 400, out);
         return true;
       }
+      if (req.method === 'GET' && pathname === '/api/muse/supabase/status') {
+        sendJson(res, 200, { ok: true, ...engine.supabase.getStatus() });
+        return true;
+      }
+      if (req.method === 'POST' && pathname === '/api/muse/supabase/action') {
+        const body = await readJsonBody(req);
+        const action = String(body.action || 'status');
+        let out;
+        if (action === 'test') out = await engine.supabase.testConnection();
+        else if (action === 'pull') out = await engine.supabase.pullAll({ silent: false });
+        else if (action === 'push_all') out = await engine.supabase.pushAllLocal();
+        else out = { ok: true, ...engine.supabase.getStatus() };
+        sendJson(res, out.ok ? 200 : 400, out);
+        return true;
+      }
       if (req.method === 'POST' && pathname === '/api/muse/hma/action') {
         const body = await readJsonBody(req);
         const action = String(body.action || 'status');

@@ -28,6 +28,7 @@ const {
 } = require('./muse-logic');
 const { MuseBrowserDriver, uniqueOutputPath } = require('./muse-driver');
 const { HmaManager } = require('./hma-manager');
+const { SupabaseSyncClient } = require('./supabase-sync');
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -64,6 +65,13 @@ class MuseEngine extends EventEmitter {
     this.hma = new HmaManager({
       log: (level, message) => this.log(level, message),
     });
+    this.supabase = new SupabaseSyncClient({
+      store,
+      log: (level, message) => this.log(level, message),
+    });
+    this.store._onAccountChange = (id) => this.supabase.schedulePushAccount(id);
+    this.store._onProxyChange = (id) => this.supabase.schedulePushProxy(id);
+    this.supabase.startBackgroundSync(20000);
     this._netMode = 'idle'; // 'idle' | 'proxy' | 'hma'
     this._dispatching = false;
     this._netSwitching = false;
@@ -726,6 +734,7 @@ class MuseEngine extends EventEmitter {
       summary: this.getSummary(),
       pendingResumeCount: (this._pendingResumeIds || []).length,
       batchLogin: this.getBatchLoginStatus(),
+      supabase: this.supabase.getStatus(),
       hma: this.getHmaSummary(),
       projects,
       activeProjectId,

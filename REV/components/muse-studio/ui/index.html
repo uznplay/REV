@@ -750,6 +750,40 @@
             </div>
           </div>
 
+          <!-- Column 2.5: Supabase Shared DB -->
+          <div class="card card-pad" style="grid-column: 1 / -1">
+            <div class="row" style="justify-content:space-between;align-items:center">
+              <strong style="font-size:14px">Supabase (Đồng bộ TK &amp; Proxy nhiều máy)</strong>
+              <span id="supaStatusBadge" class="st st-wait">Chưa nhập key</span>
+            </div>
+            <div class="muted" style="font-size:12px;margin:6px 0 10px">
+              Lưu trạng thái tài khoản (limit tuần/ngày/giờ, khóa vùng, cooldown), proxy &amp; điểm proxy lên DB dùng chung. Key chỉ lưu cục bộ trên máy này (không đẩy lên Git).
+              Lần đầu sử dụng: chạy file <code>supabase/muse_sync_schema.sql</code> trong Supabase SQL Editor.
+            </div>
+            <div class="setting-row" style="margin-bottom:8px">
+              <div class="setting-info">
+                <b>Bật đồng bộ Supabase real-time</b>
+                <span>Tự động đẩy mọi thay đổi TK/proxy và kéo trạng thái mới nhất mỗi 20 giây.</span>
+              </div>
+              <label class="switch"><input type="checkbox" data-s="supabase_enabled" checked><span class="slider"></span></label>
+            </div>
+            <div class="row" style="gap:10px;flex-wrap:wrap">
+              <div class="field" style="flex:1;min-width:260px">
+                <label>Supabase URL</label>
+                <input class="input" type="text" data-s="supabase_url" placeholder="https://your-project.supabase.co">
+              </div>
+              <div class="field" style="flex:1;min-width:260px">
+                <label>Supabase Publishable Key (lưu cục bộ)</label>
+                <input class="input" type="password" data-s="supabase_key" placeholder="sb_publishable_...">
+              </div>
+            </div>
+            <div class="row" style="gap:8px;margin-top:8px">
+              <button class="btn sm primary" type="button" id="btnSupaTestPull">Kiểm tra &amp; Kéo DB</button>
+              <button class="btn sm" type="button" id="btnSupaPushAll">Đẩy toàn bộ TK &amp; Proxy lên DB</button>
+              <span class="muted" id="supaMetaText" style="font-size:11.5px"></span>
+            </div>
+          </div>
+
           <!-- Column 3: Prompt Templates -->
           <div class="card card-pad" style="grid-column: 1 / -1">
             <strong style="font-size:14px">Mẫu prompt ({prompt}, {ratio}, {count})</strong>
@@ -1020,6 +1054,27 @@ function renderAll() {
   $('#navAccCount').textContent = d.accounts.length;
   $('#navProxyCount').textContent = d.proxies.length;
   if (d.museVersion) $('#museVersionBadge').textContent = 'v' + d.museVersion;
+  if (d.supabase) {
+    const sb = $('#supaStatusBadge');
+    const sm = $('#supaMetaText');
+    if (sb) {
+      if (!d.supabase.hasKey) {
+        sb.className = 'st st-wait';
+        sb.textContent = 'Chưa nhập key';
+      } else if (d.supabase.connected) {
+        sb.className = 'st st-ok';
+        sb.textContent = `Đã kết nối (${d.supabase.remoteCounts?.accounts || 0} TK · ${d.supabase.remoteCounts?.proxies || 0} PX)`;
+      } else {
+        sb.className = 'st st-error';
+        sb.textContent = 'Chưa kết nối';
+      }
+    }
+    if (sm) {
+      sm.textContent = d.supabase.lastError
+        ? `Lỗi: ${d.supabase.lastError}`
+        : (d.supabase.lastSyncAt ? `Đồng bộ lúc ${new Date(d.supabase.lastSyncAt).toLocaleTimeString('vi-VN')}` : '');
+    }
+  }
   const prb = $('#pendingResumeBanner');
   if (prb) {
     const cnt = Number(d.pendingResumeCount || 0);
@@ -1527,6 +1582,40 @@ $('#btnSaveSettings').onclick = () => {
   });
   api('POST', '/api/muse/settings', payload).then(() => { alert('Đã lưu cài đặt.'); refresh(); }).catch((e) => alert(e.message));
 };
+
+if ($('#btnSupaTestPull')) {
+  $('#btnSupaTestPull').onclick = async () => {
+    try {
+      const payload = {};
+      document.querySelectorAll('[data-s^="supabase_"]').forEach((el) => {
+        payload[el.dataset.s] = el.type === 'checkbox' ? el.checked : el.value;
+      });
+      await api('POST', '/api/muse/settings', payload);
+      const r = await api('POST', '/api/muse/supabase/action', { action: 'test' });
+      alert(`Kết nối Supabase thành công!\nĐã đồng bộ: ${r.remoteCounts?.accounts || 0} TK, ${r.remoteCounts?.proxies || 0} proxy.`);
+      await refresh();
+    } catch (e) {
+      alert('Lỗi Supabase: ' + (e?.message || e));
+      await refresh();
+    }
+  };
+}
+if ($('#btnSupaPushAll')) {
+  $('#btnSupaPushAll').onclick = async () => {
+    try {
+      const payload = {};
+      document.querySelectorAll('[data-s^="supabase_"]').forEach((el) => {
+        payload[el.dataset.s] = el.type === 'checkbox' ? el.checked : el.value;
+      });
+      await api('POST', '/api/muse/settings', payload);
+      const r = await api('POST', '/api/muse/supabase/action', { action: 'push_all' });
+      alert(`Đã đẩy lên Supabase: ${r.pushedAccounts || 0} TK, ${r.pushedProxies || 0} proxy.`);
+      await refresh();
+    } catch (e) {
+      alert('Lỗi đẩy dữ liệu lên Supabase: ' + (e?.message || e));
+    }
+  };
+}
 
 // Modals & Logs
 $('#btnCookieCancel').onclick = () => $('#cookieModal').classList.remove('open');

@@ -359,6 +359,7 @@ class MuseStore {
     };
     this.data.accounts.push(acc);
     this.save();
+    if (this._onAccountChange) this._onAccountChange(acc.id);
     return acc;
   }
 
@@ -387,6 +388,7 @@ class MuseStore {
       a.consecutive_errors = 0;
     }
     this.save();
+    if (this._onAccountChange) this._onAccountChange(a.id);
     // If an account was disabled or invalidated, reclaim its proxy slot for waiting HMA-fallback accounts
     if (patch.enabled === false || patch.cookie_status === 'checkpoint' || patch.cookie_status === 'invalid') {
       if (patch.cookie_status === 'checkpoint' && a.proxy_id) {
@@ -491,6 +493,7 @@ class MuseStore {
     };
     this.data.proxies.push(p);
     this.save();
+    if (this._onProxyChange) this._onProxyChange(p.id);
     return p;
   }
 
@@ -751,6 +754,7 @@ class MuseStore {
     if (!p) return null;
     Object.assign(p, patch);
     this.save();
+    if (this._onProxyChange) this._onProxyChange(p.id);
     return p;
   }
 
