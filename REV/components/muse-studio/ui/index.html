@@ -1391,14 +1391,22 @@ $('#btnMerge').onclick = () => api('POST', '/api/muse/merge', { projectId: S.pro
 $('#btnRefresh').onclick = refresh;
 if ($('#btnResumePending')) {
   $('#btnResumePending').onclick = async () => {
-    await api('/api/muse/tasks/action', { method: 'POST', body: JSON.stringify({ action: 'resume_pending' }) });
-    await refresh();
+    try {
+      await api('POST', '/api/muse/tasks/action', { action: 'resume_pending' });
+      await refresh();
+    } catch (e) {
+      alert('Lỗi chạy tiếp: ' + (e?.message || e));
+    }
   };
 }
 if ($('#btnDismissPending')) {
   $('#btnDismissPending').onclick = async () => {
-    await api('/api/muse/tasks/action', { method: 'POST', body: JSON.stringify({ action: 'dismiss_pending' }) });
-    await refresh();
+    try {
+      await api('POST', '/api/muse/tasks/action', { action: 'dismiss_pending' });
+      await refresh();
+    } catch (e) {
+      alert('Lỗi bỏ qua: ' + (e?.message || e));
+    }
   };
 }
 
