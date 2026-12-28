@@ -496,9 +496,15 @@ class SupabaseSyncClient {
       // Trigger server-side cooldown reset before reading (safe if pg_cron disabled)
       await this._req('/rest/v1/rpc/reset_expired_muse_cooldowns', { method: 'POST', body: {} }).catch(() => {});
 
+      const liteCols = 'id,email,name,mailbox_url,enabled,proxy_key,cookie_status,cookie_count,cookies_updated_at,has_cookies,quota_percent,quota_text,quota_reset,quota_exhausted,limit_type,cooldown_until,cooldown_reason,locked_by,locked_until,is_locked,is_available,stats_done,stats_error,consecutive_errors,note,last_machine,updated_at';
       const [remoteProxies, remoteAccounts] = await Promise.all([
         this._req('/rest/v1/muse_proxies?select=*&limit=5000'),
-        this._req('/rest/v1/muse_accounts_live?select=*&limit=5000'),
+        this._req(`/rest/v1/muse_accounts_live?select=${liteCols}&limit=5000`).catch((err) => {
+          if (this._isMissingCookiesColError(err) || /has_cookies/i.test(String(err?.message || ''))) {
+            return this._req('/rest/v1/muse_accounts_live?select=*&limit=5000');
+          }
+          throw err;
+        }),
       ]);
 
       const pxByKey = new Map();
@@ -559,6 +565,7 @@ class SupabaseSyncClient {
         if (localAcc.email) accByEmail.set(String(localAcc.email).trim().toLowerCase(), localAcc);
       }
 
+      const needCookies = [];
       let cookiesImported = 0;
       for (const ra of (remoteAccounts || [])) {
         const em = String(ra.email || '').trim().toLowerCase();
@@ -626,32 +633,54 @@ class SupabaseSyncClient {
           }
         }
 
-        // Auto-import cookies JSON from Supabase if available & local doesn't have them (or remote is newer)
+        // Queue on-demand cookie fetch ONLY when DB has cookies & local is missing them (or remote is newer)
         if (
           this.driver &&
           typeof this.driver.importCookies === 'function' &&
-          Array.isArray(ra.cookies_json) &&
-          ra.cookies_json.length > 0 &&
-          ra.cookie_status !== 'checkpoint'
+          ra.cookie_status !== 'checkpoint' &&
+          (ra.has_cookies === true || (Array.isArray(ra.cookies_json) && ra.cookies_json.length > 0))
         ) {
           const remoteTs = ra.cookies_updated_at ? Date.parse(ra.cookies_updated_at) : 0;
           const localTs = local.cookies_synced_at ? Date.parse(local.cookies_synced_at) : 0;
           const localMissing = local.cookie_status !== 'ok' || !(local.cookie_count > 0);
           if (localMissing || (remoteTs > 0 && remoteTs > localTs && ra.last_machine !== this.machineName)) {
-            this._importingCookies.add(local.id);
-            try {
-              const imp = await this.driver.importCookies(local, ra.cookies_json, { silent: true });
-              local.cookies_synced_at = ra.cookies_updated_at || new Date().toISOString();
-              changed = true;
-              if (imp?.imported > 0) {
-                cookiesImported += 1;
-                this.log('info', `[Supabase] Đã nạp ${imp.imported}/${ra.cookies_json.length} cookie cho ${em} từ DB (dùng luôn, không cần login lại).`);
-              }
-            } catch {
-              // ignore cookie import error (e.g. running outside Electron)
-            } finally {
-              this._importingCookies.delete(local.id);
+            needCookies.push({ em, local, ra });
+          }
+        }
+      }
+
+      // Fetch cookies_json on-demand in small batches (never pull all cookies every 20s!)
+      if (needCookies.length > 0) {
+        const inlineItems = needCookies.filter((x) => Array.isArray(x.ra.cookies_json) && x.ra.cookies_json.length > 0);
+        const fetchItems = needCookies.filter((x) => !Array.isArray(x.ra.cookies_json) || x.ra.cookies_json.length === 0);
+        const byEmail = new Map();
+        for (const x of inlineItems) byEmail.set(x.em, x.ra.cookies_json);
+        for (let i = 0; i < fetchItems.length; i += 25) {
+          const slice = fetchItems.slice(i, i + 25);
+          const inList = slice.map((x) => `"${x.em.replace(/"/g, '')}"`).join(',');
+          const rows = await this._req(`/rest/v1/muse_accounts?select=email,cookies_json,cookies_updated_at&email=in.(${encodeURIComponent(inList)})`).catch(() => []);
+          for (const row of (rows || [])) {
+            if (row?.email && Array.isArray(row.cookies_json) && row.cookies_json.length > 0) {
+              byEmail.set(String(row.email).toLowerCase(), row.cookies_json);
             }
+          }
+        }
+        for (const { em, local, ra } of needCookies) {
+          const cookies = byEmail.get(em);
+          if (!cookies || !cookies.length) continue;
+          this._importingCookies.add(local.id);
+          try {
+            const imp = await this.driver.importCookies(local, cookies, { silent: true });
+            local.cookies_synced_at = ra.cookies_updated_at || new Date().toISOString();
+            changed = true;
+            if (imp?.imported > 0) {
+              cookiesImported += 1;
+              this.log('info', `[Supabase] Đã nạp ${imp.imported}/${cookies.length} cookie cho ${em} từ DB (dùng luôn, không cần login lại).`);
+            }
+          } catch {
+            // ignore cookie import error
+          } finally {
+            this._importingCookies.delete(local.id);
           }
         }
       }

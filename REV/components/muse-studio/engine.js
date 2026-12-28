@@ -595,6 +595,7 @@ class MuseEngine extends EventEmitter {
               this.driver.autoLoginWithMailbox(acc, {
                 isAborted: () => this._batchLogin.aborted,
                 visible,
+                closeAfterLogin: true,
                 onStep: (msg) => {
                   item.step = msg;
                   this._emitState();

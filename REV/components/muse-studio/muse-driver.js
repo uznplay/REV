@@ -836,7 +836,7 @@ class MuseBrowserDriver {
    * Auto-login one account using email + mailbox OTP code polling.
    * Stops and reveals the window if CAPTCHA/human verification appears (never bypasses it).
    */
-  async autoLoginWithMailbox(account, { isAborted, onStep, visible } = {}) {
+  async autoLoginWithMailbox(account, { isAborted, onStep, visible, closeAfterLogin = false } = {}) {
     if (!account.email) throw new Error('Tài khoản chưa có email.');
     const settings = this.store.getSettings();
     const selectors = loadSelectors(settings.selectors);
@@ -1164,7 +1164,8 @@ class MuseBrowserDriver {
       throw err;
     } finally {
       this.releaseSlot(account.id, slot);
-      if (destroyOnFail && !slot.held && win && !win.isDestroyed()) {
+      const shouldDestroy = (destroyOnFail || (closeAfterLogin && !hideOnFinish)) && !slot.held;
+      if (shouldDestroy && win && !win.isDestroyed()) {
         try {
           win.__forceClose = true;
           win.destroy();
