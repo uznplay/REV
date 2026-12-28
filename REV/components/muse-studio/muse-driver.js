@@ -1981,6 +1981,20 @@ class MuseBrowserDriver {
 
         const msgs = [...document.querySelectorAll(${JSON.stringify(selectors.assistantMessage)})].filter((el) => inChatColumn(el));
         const lastText = msgs.length ? String(msgs[msgs.length - 1].innerText || '').trim() : '';
+        // Also collect ALL text strictly AFTER this task's prompt bubble (catches Vietnamese upgrade/limit cards immediately!)
+        let postAnchorText = '';
+        if (anchorEl) {
+          const postBlocks = [...document.querySelectorAll('div, p, span, section, article')].filter((el) => {
+            if (el.children.length > 3) return false;
+            if (!inChatColumn(el)) return false;
+            if (!isAfterAnchor(el)) return false;
+            const txt = String(el.innerText || '').trim();
+            return txt.length >= 12 && txt.length <= 600;
+          });
+          if (postBlocks.length) {
+            postAnchorText = [...new Set(postBlocks.slice(-8).map((el) => String(el.innerText || '').trim()))].join('\n').slice(0, 1200);
+          }
+        }
         const alertSel = ${JSON.stringify(selectors.alertBanner || '[role="alert"]')};
         const alerts = [...document.querySelectorAll(alertSel)]
           .filter((el) => el.offsetParent !== null)
@@ -2003,6 +2017,7 @@ class MuseBrowserDriver {
           audios: [...new Set(audios)],
           msgCount: msgs.length,
           lastText,
+          postAnchorText,
           alertText: alerts.join(' | ').slice(0, 400),
           isGenerating,
           interruptedCount,
@@ -2281,6 +2296,7 @@ class MuseBrowserDriver {
     if (shouldKeepExisting) {
       this.log('info', `[${account.name}] Vẫn đang ${label} — giữ nguyên mốc mở khóa cũ (${until.toLocaleString('vi-VN')}), không cộng dồn.`);
     }
+    this.closeAccount(account.id);
     const err = new Error(`Tài khoản hết hạn mức (${label}): ${String(rawText || '').slice(0, 140)}`);
     err.code = isWeekly ? 'WEEKLY_LIMIT' : (isDaily ? 'DAILY_LIMIT' : (isHourly ? 'HOURLY_LIMIT' : 'QUOTA_EXHAUSTED'));
     err.failover = true;
@@ -2597,6 +2613,38 @@ class MuseBrowserDriver {
           throw new Error('Muse bị gián đoạn (Interrupted) khi đang tạo — chuyển thử lại ngay.');
         }
 
+        // 0.5) Immediate limit/restriction check on ALL text strictly AFTER this task's prompt bubble
+        // (catches Vietnamese upgrade cards & English 7-day limit messages WITHOUT waiting for stableTextPolls or !isGenerating!)
+        const postTxt = String(snap.postAnchorText || '').trim();
+        if (postTxt) {
+          const pKind = classifyReply(postTxt);
+          if (pKind === 'quota' || pKind === 'daily_limit' || pKind === 'weekly_limit') {
+            this.store.updateTask(task.id, { last_reply: postTxt.slice(0, 600) });
+            this._throwQuotaOrLimit(account, pKind, postTxt);
+          }
+          if (pKind === 'unsupported') {
+            const freshAcc = this.store.getAccount(account.id) || account;
+            const prevCd = freshAcc.cooldown_until ? Date.parse(freshAcc.cooldown_until) : 0;
+            const prevIsRestrict = /hạn chế|vùng|region|không hỗ trợ|unsupported/i.test(String(freshAcc.cooldown_reason || ''));
+            const keepPrev = prevCd > Date.now() && prevIsRestrict;
+            const until = keepPrev ? new Date(prevCd) : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+            this.store.updateAccount(account.id, {
+              cooldown_until: until.toISOString(),
+              cooldown_reason: wantVideo ? 'Hạn chế vùng/TK (nghỉ 7 ngày)' : 'Không hỗ trợ tính năng (nghỉ 7 ngày)',
+              consecutive_errors: (freshAcc.consecutive_errors || 0) + 1,
+            });
+            this.log(
+              'warn',
+              `[${account.name}] ${task.name}: Muse báo hạn chế/không hỗ trợ (${postTxt.slice(0, 120)}) → ${keepPrev ? `giữ nguyên mốc mở khóa cũ (${until.toLocaleDateString('vi-VN')})` : 'tạm nghỉ 7 ngày'}, đóng cửa sổ & chuyển TK khác`
+            );
+            this.closeAccount(account.id);
+            const err = new Error(`Muse không hỗ trợ tính năng này trên tài khoản hiện tại: ${postTxt.slice(0, 160)}`);
+            err.code = 'UNSUPPORTED';
+            err.failover = true;
+            throw err;
+          }
+        }
+
         // 1) Inspect visible toast/alert error banners immediately
         const alertNow = String(snap.alertText || '').trim();
         if (alertNow && alertNow !== lastAlertText) {
@@ -2652,8 +2700,9 @@ class MuseBrowserDriver {
             });
             this.log(
               'warn',
-              `[${account.name}] ${task.name}: Muse báo hạn chế/không hỗ trợ (${curText.slice(0, 120)}) → ${keepPrev ? `giữ nguyên mốc mở khóa cũ (${until.toLocaleDateString('vi-VN')})` : 'tạm nghỉ 7 ngày'} & chuyển TK khác`
+              `[${account.name}] ${task.name}: Muse báo hạn chế/không hỗ trợ (${curText.slice(0, 120)}) → ${keepPrev ? `giữ nguyên mốc mở khóa cũ (${until.toLocaleDateString('vi-VN')})` : 'tạm nghỉ 7 ngày'}, đóng cửa sổ & chuyển TK khác`
             );
+            this.closeAccount(account.id);
             const err = new Error(`Muse không hỗ trợ tính năng này trên tài khoản hiện tại: ${curText.slice(0, 160)}`);
             err.code = 'UNSUPPORTED';
             err.failover = true;

@@ -1411,6 +1411,19 @@ class MuseEngine extends EventEmitter {
         if ((this.runningByAccount[account.id] || 0) === 0 && account.email) {
           this.supabase.releaseAccount(account.email).catch(() => {});
         }
+        // Immediately close browser window if account is exhausted/cooldown/checkpoint or queue is empty to save RAM
+        if ((this.runningByAccount[account.id] || 0) === 0) {
+          const curAcc = this.store.getAccount(account.id);
+          const isLimitedOrBad = curAcc && (
+            curAcc.quota_exhausted ||
+            curAcc.cookie_status === 'checkpoint' ||
+            curAcc.cookie_status === 'logged_out' ||
+            (curAcc.cooldown_until && Date.parse(curAcc.cooldown_until) > Date.now())
+          );
+          if (isLimitedOrBad || this.queue.length === 0) {
+            this.driver.closeAccount(account.id);
+          }
+        }
         // Auto-disconnect HMA as soon as the queue finishes draining so the PC can run proxies freely
         if (
           this.running.size === 0 &&
