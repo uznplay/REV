@@ -29,6 +29,7 @@ const {
 const { MuseBrowserDriver, uniqueOutputPath } = require('./muse-driver');
 const { HmaManager } = require('./hma-manager');
 const { SupabaseSyncClient } = require('./supabase-sync');
+const { executeLocalTool, parseAgentAction, buildAgentSystemPrompt } = require('./subagent-tools');
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -1776,6 +1777,106 @@ class MuseEngine extends EventEmitter {
       })
     );
     return { ok: true, total: list.length, succeeded, failed, results };
+  }
+
+  /**
+   * ReAct / MCP Bridge sub-agent loop: gives a logged-in Muse worker safe local tools
+   * (list_dir, read_file, grep_search, optional write_file/edit_file/run_ps) inside `cwd`.
+   */
+  async runSubagentLoop({
+    task,
+    cwd,
+    maxSteps = 8,
+    allowWrite = false,
+    allowShell = false,
+    timeoutSec = 90,
+  } = {}) {
+    const taskStr = String(task || '').trim();
+    if (!taskStr) throw new Error('Thiếu mô tả task.');
+    const rootCwd = cwd || process.cwd();
+    const stepsLimit = Math.max(1, Math.min(20, Number(maxSteps) || 8));
+    if (!this._chatBusyAccounts) this._chatBusyAccounts = new Set();
+
+    const acc = this._pickChatAccount();
+    if (!acc) throw new Error('Không còn tài khoản Muse nào đã đăng nhập (cookie OK) khả dụng.');
+    this._chatBusyAccounts.add(acc.id);
+    const trace = [];
+    const startedAt = Date.now();
+    let session = null;
+
+    try {
+      this.log('info', `[Sub-Agent MCP] Khởi tạo ${acc.name} (${acc.quota_exhausted ? 'TK limit video → chat worker' : 'TK sẵn sàng'}) tại ${rootCwd}`);
+      session = await this.driver.openChatSession(acc);
+      let nextPrompt = buildAgentSystemPrompt({
+        cwd: rootCwd,
+        task: taskStr,
+        allowWrite: Boolean(allowWrite),
+        allowShell: Boolean(allowShell),
+        maxSteps: stepsLimit,
+      });
+
+      for (let step = 1; step <= stepsLimit; step += 1) {
+        const reply = await session.send(nextPrompt, timeoutSec);
+        const action = parseAgentAction(reply);
+        if (!action) {
+          if (step === 1) {
+            trace.push({ step, kind: 'format_nudge', raw: reply.slice(0, 300) });
+            nextPrompt = 'Please reply strictly with ONE JSON object: {"tool":"...","args":{...}} or {"done":true,"answer":"..."}.';
+            continue;
+          }
+          trace.push({ step, kind: 'final_text', raw: reply.slice(0, 400) });
+          return {
+            ok: true,
+            account: acc.name,
+            steps: step,
+            elapsedMs: Date.now() - startedAt,
+            trace,
+            answer: reply,
+          };
+        }
+        if (action.type === 'done') {
+          trace.push({ step, kind: 'done' });
+          this.log('success', `[Sub-Agent MCP] ${acc.name} hoàn tất sau ${step} bước (${Date.now() - startedAt}ms).`);
+          return {
+            ok: true,
+            account: acc.name,
+            steps: step,
+            elapsedMs: Date.now() - startedAt,
+            trace,
+            answer: action.answer,
+          };
+        }
+        const toolResult = await executeLocalTool({
+          tool: action.tool,
+          args: action.args,
+          cwd: rootCwd,
+          allowWrite: Boolean(allowWrite),
+          allowShell: Boolean(allowShell),
+        });
+        this.log('info', `[Sub-Agent MCP · ${acc.name}] Bước ${step}/${stepsLimit}: ${action.tool}(${JSON.stringify(action.args).slice(0, 80)})`);
+        trace.push({
+          step,
+          kind: 'tool',
+          tool: action.tool,
+          args: action.args,
+          resultPreview: String(toolResult).slice(0, 400),
+        });
+        nextPrompt = `[Tool Result: ${action.tool}]\n${toolResult}\n\nRespond with ONLY ONE JSON object (next tool call or {"done":true,"answer":"..."}).`;
+      }
+
+      return {
+        ok: true,
+        account: acc.name,
+        steps: stepsLimit,
+        partial: true,
+        elapsedMs: Date.now() - startedAt,
+        trace,
+        answer: `Đã chạy tối đa ${stepsLimit} bước tool. Xem trace để biết chi tiết.`,
+      };
+    } finally {
+      if (session) session.close();
+      this._chatBusyAccounts.delete(acc.id);
+    }
   }
 }
 

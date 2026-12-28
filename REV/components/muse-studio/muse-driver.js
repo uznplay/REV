@@ -2230,6 +2230,126 @@ class MuseBrowserDriver {
   }
 
   /**
+   * Multi-turn chat session in ONE isolated /thread/new window (used by ReAct sub-agent tool loop
+   * so Muse keeps full context across tool calls without reopening a browser per step).
+   */
+  async openChatSession(account) {
+    const settings = this.store.getSettings();
+    const selectors = loadSelectors(settings.selectors);
+    const slot = await this.acquireSlot(account, { visible: false, held: false });
+    const win = slot.win;
+    const slimSes = win && !win.isDestroyed() ? win.webContents.session : null;
+    if (slimSes) slimSes.__museSlimLogin = true;
+
+    let closed = false;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      if (slimSes) slimSes.__museSlimLogin = false;
+      this.releaseSlot(account.id, slot);
+      if (!slot.held && win && !win.isDestroyed()) {
+        try {
+          win.__forceClose = true;
+          win.destroy();
+        } catch {}
+        this._getPool(account.id);
+      }
+    };
+
+    try {
+      const nav = await this._gotoMuse(win, settings.app_url || DEFAULT_APP_URL);
+      if (!nav.ok) {
+        if (nav.detour === 'login' || nav.detour === 'checkpoint') {
+          this._handleDetourStatus(account, nav.detour, nav.url);
+        }
+        const err = new Error(`Tài khoản bị chuyển hướng (${nav.detour}): ${nav.url}`);
+        err.code = 'ACCOUNT_DETOUR';
+        throw err;
+      }
+      await this._ensureSessionAndWakeVm(win, account);
+      await this._dismissPopups(win);
+
+      const softPushed = await this._eval(
+        win,
+        `(() => {
+          const router = window.next && window.next.router;
+          if (!location.hostname.endsWith('muse.ai') || !router || typeof router.push !== 'function') return false;
+          router.push('/thread/new');
+          return true;
+        })()`
+      ).catch(() => false);
+      if (softPushed) {
+        const freshDl = Date.now() + 6000;
+        while (Date.now() < freshDl) {
+          await sleep(300);
+          const ok = await this._eval(
+            win,
+            `(() => {
+              const hydration = document.querySelector('[data-hatch-shell-hydration-state]');
+              const ready = document.readyState === 'complete'
+                && !!document.querySelector('textarea')
+                && (!hydration || hydration.getAttribute('data-hatch-shell-hydration-state') === 'hydrated');
+              const bubbles = [...document.querySelectorAll('div[class*="hatch-agent-bubble-bg"]')].filter((e) => !e.closest('.ms-auto') && !e.closest('form'));
+              return ready && location.pathname === '/thread/new' && bubbles.length === 0;
+            })()`
+          ).catch(() => false);
+          if (ok) break;
+        }
+      }
+    } catch (err) {
+      close();
+      throw err;
+    }
+
+    const send = async (prompt, timeoutSec = 90) => {
+      const beforeState = await this._eval(
+        win,
+        `(() => {
+          const bubbles = [...document.querySelectorAll('div[class*="hatch-agent-bubble-bg"]')]
+            .filter((e) => !e.closest('.ms-auto') && !e.closest('form'));
+          return { count: bubbles.length, last: bubbles.length ? String(bubbles[bubbles.length - 1].innerText || '').trim() : '' };
+        })()`
+      ).catch(() => ({ count: 0, last: '' }));
+
+      await this._sendPrompt(win, selectors, String(prompt || '').trim());
+      const deadline = Date.now() + Math.max(20, Number(timeoutSec) || 90) * 1000;
+      let lastText = '';
+      let stablePolls = 0;
+
+      while (Date.now() < deadline) {
+        await sleep(1000);
+        await this._denyInlineApprovals(win);
+        const state = await this._eval(
+          win,
+          `(() => {
+            const bubbles = [...document.querySelectorAll('div[class*="hatch-agent-bubble-bg"]')]
+              .filter((e) => !e.closest('.ms-auto') && !e.closest('form'));
+            const last = bubbles.length ? String(bubbles[bubbles.length - 1].innerText || '').trim() : '';
+            const stop = document.querySelector('button[aria-label*="Stop" i]');
+            const generating = Boolean(stop && stop.offsetParent !== null && !stop.disabled);
+            return { count: bubbles.length, last, generating };
+          })()`
+        ).catch(() => ({ count: 0, last: '', generating: false }));
+
+        const isNewReply = state.count > beforeState.count || (state.last && state.last !== beforeState.last);
+        if (isNewReply && state.last) {
+          if (state.last === lastText && !state.generating) {
+            stablePolls += 1;
+            if (stablePolls >= 2) return state.last;
+          } else {
+            lastText = state.last;
+            stablePolls = 0;
+          }
+        }
+      }
+      if (lastText) return lastText;
+      throw new Error(`Hết thời gian chờ phản hồi agent (${timeoutSec}s).`);
+    };
+
+    return { send, close, account };
+  }
+
+  /**
    * muse2api-compatible text/code chat runner for using logged-in Muse accounts
    * (including video-weekly-limited accounts!) as parallel sub-agent workers for Gemini Master Orchestrator.
    */

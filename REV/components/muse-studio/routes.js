@@ -610,6 +610,19 @@ function getMuseComponentVersion() {
         sendJson(res, 200, out);
         return true;
       }
+      if (req.method === 'POST' && pathname === '/api/muse/subagent/agent') {
+        const body = await readJsonBody(req);
+        const out = await engine.runSubagentLoop({
+          task: body.task || body.prompt || '',
+          cwd: body.cwd || process.cwd(),
+          maxSteps: Number(body.maxSteps) || 8,
+          allowWrite: Boolean(body.allowWrite),
+          allowShell: Boolean(body.allowShell),
+          timeoutSec: Number(body.timeoutSec) || 90,
+        });
+        sendJson(res, 200, out);
+        return true;
+      }
 
       if (req.method === 'GET' && pathname === '/api/muse/supabase/status') {
         sendJson(res, 200, { ok: true, ...engine.supabase.getStatus() });
