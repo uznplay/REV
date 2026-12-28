@@ -1181,12 +1181,14 @@ class MuseBrowserDriver {
     } finally {
       if (slimSes) slimSes.__museSlimLogin = false;
       this.releaseSlot(account.id, slot);
-      const shouldDestroy = (destroyOnFail || (closeAfterLogin && !hideOnFinish)) && !slot.held;
+      const shouldDestroy = (destroyOnFail || closeAfterLogin) && !slot.held;
       if (shouldDestroy && win && !win.isDestroyed()) {
         try {
+          await win.webContents.session.cookies.flushStore().catch(() => {});
           win.__forceClose = true;
           win.destroy();
         } catch {}
+        this._getPool(account.id);
       } else if (hideOnFinish && settings.browser_visibility !== 'visible' && !slot.held && win && !win.isDestroyed()) {
         this._applyVisibility(win, settings.browser_visibility || 'offscreen', false);
       }

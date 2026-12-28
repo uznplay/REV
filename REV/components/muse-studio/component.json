@@ -1,7 +1,7 @@
 {
   "id": "muse-studio",
   "name": "Muse Studio",
-  "version": "1.9.7",
+  "version": "1.9.8",
   "description": "Optional pluggable multi-account Muse (Meta AI) Image & Video Studio component for REV 2 — isolated browser sessions, proxy rotation, smart retry/nudge, reference pairing, keyframe chaining, ffmpeg video merge, dashboard UI, and MCP tools.",
   "optional": true,
   "category": "ai-media",
