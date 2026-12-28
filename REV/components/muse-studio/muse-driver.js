@@ -1146,8 +1146,18 @@ class MuseBrowserDriver {
 
   async openForLogin(account) {
     const settings = this.store.getSettings();
-    const slot = await this.acquireSlot(account, { visible: true, held: true });
-    await slot.win.loadURL(settings.app_url || DEFAULT_APP_URL);
+    const target = settings.app_url || DEFAULT_APP_URL;
+    let slot = await this.acquireSlot(account, { visible: true, held: true });
+    try {
+      await this._loadUrlWithTimeout(slot.win, target, 30000);
+    } catch (err) {
+      await this._reportProxyFailure(account, err).catch(() => {});
+      try {
+        slot.win.__forceClose = true;
+        slot.win.destroy();
+      } catch {}
+      throw new Error(`Không mở được ${target} qua proxy hiện tại (${err?.message || err}). Hãy đổi proxy khác hoặc kiểm tra lại proxy của tài khoản.`);
+    }
     slot.win.focus();
     this._startHoldWatcher(account, slot);
     this.log('info', `[${account.name}] Cửa sổ đăng nhập đã mở — đang tự theo dõi khi bạn đăng nhập xong.`);
