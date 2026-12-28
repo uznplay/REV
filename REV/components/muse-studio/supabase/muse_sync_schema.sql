@@ -115,6 +115,19 @@ begin
       new.limit_type := 'checkpoint';
     end if;
   end if;
+  -- Preserve existing active unlock timestamp at DB level when same/longer limit tier is re-reported
+  -- (prevents older clients or concurrent machines from pushing a 7-day weekly/restriction lock back to now()+7d)
+  if tg_op = 'UPDATE'
+     and old.cooldown_until is not null
+     and old.cooldown_until > now()
+     and new.cooldown_until is not null
+     and new.cooldown_until > old.cooldown_until then
+    if (old.limit_type = 'weekly' and new.limit_type in ('weekly', 'daily', 'hourly', 'none'))
+       or (old.limit_type = 'restriction' and new.limit_type in ('restriction', 'none'))
+       or (old.limit_type = 'daily' and new.limit_type in ('daily', 'hourly', 'none')) then
+      new.cooldown_until := old.cooldown_until;
+    end if;
+  end if;
   return new;
 end;
 $$;
