@@ -591,21 +591,23 @@ class MuseEngine extends EventEmitter {
           const acc = this.store.getAccount(item.accountId);
           try {
             let loginTimer = null;
+            let timedOut = false;
             const res = await Promise.race([
               this.driver.autoLoginWithMailbox(acc, {
-                isAborted: () => this._batchLogin.aborted,
+                isAborted: () => this._batchLogin.aborted || timedOut,
                 visible,
                 closeAfterLogin: true,
                 onStep: (msg) => {
+                  if (timedOut) return;
                   item.step = msg;
                   this._emitState();
                 },
               }),
               new Promise((_, reject) => {
-                loginTimer = setTimeout(
-                  () => reject(new Error('ERR_TIMED_OUT: Quá thời gian đăng nhập (90s) — proxy chậm hoặc bị treo.')),
-                  90000
-                );
+                loginTimer = setTimeout(() => {
+                  timedOut = true;
+                  reject(new Error('ERR_TIMED_OUT: Quá thời gian đăng nhập (90s) — proxy chậm hoặc bị treo.'));
+                }, 90000);
               }),
             ]).finally(() => { if (loginTimer) clearTimeout(loginTimer); });
             if (res.ok) {

@@ -962,9 +962,10 @@ class MuseBrowserDriver {
         ).catch(() => ({ state: 'navigating' }));
 
         if (probe.state === 'logged_in') {
+          if (isAborted?.()) return { ok: false, error: 'Đã dừng hoặc quá thời gian.' };
           const cnt = await this._countMetaCookies(account);
-          if (cnt > 0) {
-            this.store.updateAccount(account.id, { cookie_status: 'ok', cookie_count: cnt, cookie_checked_at: new Date().toISOString() });
+          if (cnt > 0 && !isAborted?.()) {
+            this.store.updateAccount(account.id, { cookie_status: 'ok', cookie_count: cnt, cookie_checked_at: new Date().toISOString(), note: '', cooldown_reason: '' });
             hideOnFinish = true;
             return { ok: true, alreadyLoggedIn: true, count: cnt };
           }
@@ -986,7 +987,8 @@ class MuseBrowserDriver {
         const curUrl = win.webContents.getURL();
         const cnt = await this._countMetaCookies(account);
         if (cnt >= 10 && isMuseOrigin(curUrl, settings.app_url) && !isAccountDetour(curUrl)) {
-          this.store.updateAccount(account.id, { cookie_status: 'ok', cookie_count: cnt, cookie_checked_at: new Date().toISOString() });
+          if (isAborted?.()) return { ok: false, error: 'Đã dừng hoặc quá thời gian.' };
+          this.store.updateAccount(account.id, { cookie_status: 'ok', cookie_count: cnt, cookie_checked_at: new Date().toISOString(), note: '', cooldown_reason: '' });
           hideOnFinish = true;
           return { ok: true, alreadyLoggedIn: true, count: cnt };
         }
@@ -1152,11 +1154,15 @@ class MuseBrowserDriver {
             `Boolean(document.querySelector(${JSON.stringify(selectors.composer)}))`
           ).catch(() => false);
           if (hasComposer) {
+            if (isAborted?.()) return { ok: false, error: 'Đã dừng hoặc quá thời gian.' };
             const cnt = await this._countMetaCookies(account);
+            if (isAborted?.()) return { ok: false, error: 'Đã dừng hoặc quá thời gian.' };
             this.store.updateAccount(account.id, {
               cookie_status: 'ok',
               cookie_count: cnt,
               cookie_checked_at: new Date().toISOString(),
+              note: '',
+              cooldown_reason: '',
             });
             hideOnFinish = true;
             this.log('success', `[${account.name}] Auto Batch Login thành công (${account.email}, ${cnt} cookie).`);
