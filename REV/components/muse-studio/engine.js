@@ -85,6 +85,7 @@ class MuseEngine extends EventEmitter {
       log: (level, message) => this.log(level, message),
       prepareNetwork: (acc) => this.prepareNetworkForAccount(acc),
     });
+    this.supabase.setDriver(this.driver);
 
     this._startupCheckPromise = this.reconcileHmaAvailability({ retries: 3, source: 'boot' }).catch(() => null);
 

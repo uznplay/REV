@@ -1195,7 +1195,27 @@ class MuseBrowserDriver {
     return { ok: true, accountId: account.id, slotId: slot.slotId };
   }
 
-  async importCookies(account, cookies) {
+  async exportCookies(account) {
+    const electron = getElectron();
+    if (!electron || !electron.session || !account) return [];
+    const partition = account.partition || `persist:muse_${account.id}`;
+    const ses = electron.session.fromPartition(partition);
+    const all = await ses.cookies.get({}).catch(() => []);
+    const keepRe = /(?:^|\.)(?:muse\.ai|meta\.ai|meta\.com|facebook\.com|fb\.com|instagram\.com|whatsapp\.com)$/i;
+    return (all || [])
+      .filter((c) => c && c.name && c.domain && keepRe.test(String(c.domain).replace(/^\./, '')))
+      .map((c) => ({
+        name: String(c.name),
+        value: String(c.value ?? ''),
+        domain: String(c.domain),
+        path: String(c.path || '/'),
+        secure: c.secure !== false,
+        httpOnly: Boolean(c.httpOnly),
+        ...(c.expirationDate ? { expirationDate: Number(c.expirationDate) } : {}),
+      }));
+  }
+
+  async importCookies(account, cookies, { silent = false } = {}) {
     const electron = getElectron();
     if (!electron || !electron.session) {
       throw new Error('Cookie import yêu cầu chạy bên trong REV Browser (Electron).');
@@ -1229,7 +1249,9 @@ class MuseBrowserDriver {
       cookie_status: ok > 0 ? 'ok' : 'invalid',
       cookie_checked_at: new Date().toISOString(),
     });
-    this.log('success', `[${account.name}] Đã nạp ${ok}/${cookies.length} cookie.`);
+    if (!silent) {
+      this.log('success', `[${account.name}] Đã nạp ${ok}/${cookies.length} cookie.`);
+    }
     return { ok: true, imported: ok, total: cookies.length };
   }
 

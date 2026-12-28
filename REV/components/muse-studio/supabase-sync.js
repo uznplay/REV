@@ -54,6 +54,14 @@ class SupabaseSyncClient {
     this._pushQueue = new Set();
     this._pushTimer = null;
     this._syncing = false;
+    this.driver = null;
+    this._hasCookiesColumn = true;
+    this._warnedMissingCookiesCol = false;
+    this._importingCookies = new Set();
+  }
+
+  setDriver(driver) {
+    this.driver = driver;
   }
 
   getConfig() {
@@ -169,7 +177,26 @@ class SupabaseSyncClient {
       body: row,
       prefer: 'resolution=merge-duplicates,return=minimal',
     });
+    if (row.status === 'cooldown' || row.status === 'dead' || row.consecutive_errors > 0) {
+      this.log('info', `[Supabase] Đã cập nhật proxy ${pkey} (${row.status}, điểm ${row.score}${row.last_error ? `, lỗi: ${row.last_error.slice(0, 50)}` : ''}).`);
+    }
     return true;
+  }
+
+  _isMissingCookiesColError(err) {
+    const msg = String(err?.message || err || '');
+    return /cookies_json|cookies_updated_at|PGRST204|42703/i.test(msg);
+  }
+
+  async _exportCookiesSafe(account) {
+    if (!this._hasCookiesColumn || !this.driver || typeof this.driver.exportCookies !== 'function') return null;
+    if (!account || account.cookie_status !== 'ok') return null;
+    try {
+      const list = await this.driver.exportCookies(account);
+      return Array.isArray(list) && list.length > 0 ? list : null;
+    } catch {
+      return null;
+    }
   }
 
   async upsertAccount(account) {
@@ -198,11 +225,43 @@ class SupabaseSyncClient {
       note: String(account.note || '').slice(0, 240),
       last_machine: this.machineName,
     };
-    await this._req('/rest/v1/muse_accounts?on_conflict=email', {
-      method: 'POST',
-      body: row,
-      prefer: 'resolution=merge-duplicates,return=minimal',
-    });
+    const exportedCookies = await this._exportCookiesSafe(account);
+    let cookiesAttached = false;
+    if (exportedCookies) {
+      row.cookies_json = exportedCookies;
+      row.cookies_updated_at = new Date().toISOString();
+      row.cookie_count = exportedCookies.length;
+      cookiesAttached = true;
+    }
+    try {
+      await this._req('/rest/v1/muse_accounts?on_conflict=email', {
+        method: 'POST',
+        body: row,
+        prefer: 'resolution=merge-duplicates,return=minimal',
+      });
+    } catch (err) {
+      if (cookiesAttached && this._isMissingCookiesColError(err)) {
+        this._hasCookiesColumn = false;
+        cookiesAttached = false;
+        delete row.cookies_json;
+        delete row.cookies_updated_at;
+        if (!this._warnedMissingCookiesCol) {
+          this._warnedMissingCookiesCol = true;
+          this.log('warn', '[Supabase] DB chưa có cột cookies_json — hãy chạy file supabase/muse_cookies_sync.sql để bật đồng bộ cookie.');
+        }
+        await this._req('/rest/v1/muse_accounts?on_conflict=email', {
+          method: 'POST',
+          body: row,
+          prefer: 'resolution=merge-duplicates,return=minimal',
+        });
+      } else {
+        throw err;
+      }
+    }
+    this.log(
+      'info',
+      `[Supabase] Đã đẩy ${row.email} (${row.cookie_status}, ${row.cookie_count} cookie${cookiesAttached ? ', kèm cookies JSON' : ''}).`
+    );
     return true;
   }
 
@@ -280,6 +339,7 @@ class SupabaseSyncClient {
   schedulePushAccount(accountId) {
     const cfg = this.getConfig();
     if (!cfg.enabled || !accountId) return;
+    if (this._importingCookies.has(accountId)) return;
     this._pushQueue.add(`acc:${accountId}`);
     this._flushSoon();
   }
@@ -351,11 +411,15 @@ class SupabaseSyncClient {
     }
 
     const pxById = Object.fromEntries(proxies.map((p) => [p.id, p]));
-    // Push accounts in chunks of 100
-    for (let i = 0; i < accounts.length; i += 100) {
-      const chunk = accounts.slice(i, i + 100).map((a) => {
+    // Push accounts in chunks of 50 (smaller chunks when cookies JSON is attached)
+    const chunkSize = this._hasCookiesColumn ? 25 : 100;
+    let cookiesPushed = 0;
+    for (let i = 0; i < accounts.length; i += chunkSize) {
+      const slice = accounts.slice(i, i + chunkSize);
+      const chunk = [];
+      for (const a of slice) {
         const px = a.proxy_id ? pxById[a.proxy_id] : null;
-        return {
+        const row = {
           email: String(a.email).trim().toLowerCase(),
           name: String(a.name || a.email.split('@')[0]),
           mailbox_url: String(a.mailbox_url || ''),
@@ -376,13 +440,43 @@ class SupabaseSyncClient {
           note: String(a.note || '').slice(0, 240),
           last_machine: this.machineName,
         };
-      });
+        const exp = await this._exportCookiesSafe(a);
+        if (exp) {
+          row.cookies_json = exp;
+          row.cookies_updated_at = new Date().toISOString();
+          row.cookie_count = exp.length;
+          cookiesPushed += 1;
+        }
+        chunk.push(row);
+      }
       if (!chunk.length) continue;
-      await this._req('/rest/v1/muse_accounts?on_conflict=email', {
-        method: 'POST',
-        body: chunk,
-        prefer: 'resolution=merge-duplicates,return=minimal',
-      });
+      try {
+        await this._req('/rest/v1/muse_accounts?on_conflict=email', {
+          method: 'POST',
+          body: chunk,
+          prefer: 'resolution=merge-duplicates,return=minimal',
+        });
+      } catch (err) {
+        if (this._isMissingCookiesColError(err)) {
+          this._hasCookiesColumn = false;
+          cookiesPushed = 0;
+          for (const r of chunk) {
+            delete r.cookies_json;
+            delete r.cookies_updated_at;
+          }
+          if (!this._warnedMissingCookiesCol) {
+            this._warnedMissingCookiesCol = true;
+            this.log('warn', '[Supabase] DB chưa có cột cookies_json — hãy chạy file supabase/muse_cookies_sync.sql để bật đồng bộ cookie.');
+          }
+          await this._req('/rest/v1/muse_accounts?on_conflict=email', {
+            method: 'POST',
+            body: chunk,
+            prefer: 'resolution=merge-duplicates,return=minimal',
+          });
+        } else {
+          throw err;
+        }
+      }
       pushedAcc += chunk.length;
     }
 
@@ -390,8 +484,8 @@ class SupabaseSyncClient {
     this.lastError = '';
     this.lastSyncAt = new Date().toISOString();
     this.remoteCounts = { accounts: pushedAcc, proxies: pushedPx };
-    this.log('success', `[Supabase] Đã đẩy ${pushedAcc} tài khoản và ${pushedPx} proxy lên DB.`);
-    return { ok: true, pushedAccounts: pushedAcc, pushedProxies: pushedPx, ...this.getStatus() };
+    this.log('success', `[Supabase] Đã đẩy ${pushedAcc} tài khoản (${cookiesPushed} kèm cookies JSON) và ${pushedPx} proxy lên DB.`);
+    return { ok: true, pushedAccounts: pushedAcc, pushedProxies: pushedPx, cookiesPushed, ...this.getStatus() };
   }
 
   async pullAll({ silent = false } = {}) {
@@ -465,11 +559,12 @@ class SupabaseSyncClient {
         if (localAcc.email) accByEmail.set(String(localAcc.email).trim().toLowerCase(), localAcc);
       }
 
+      let cookiesImported = 0;
       for (const ra of (remoteAccounts || [])) {
         const em = String(ra.email || '').trim().toLowerCase();
         if (!em) continue;
         const mappedPx = ra.proxy_key ? pxByKey.get(ra.proxy_key) : null;
-        const local = accByEmail.get(em);
+        let local = accByEmail.get(em);
         if (!local) {
           this.store.data.seq.account += 1;
           const id = `acc_${this.store.data.seq.account}_${Math.random().toString(16).slice(2, 10)}`;
@@ -500,6 +595,7 @@ class SupabaseSyncClient {
           };
           this.store.data.accounts.push(created);
           accByEmail.set(em, created);
+          local = created;
           changed = true;
         } else {
           // Real-time authority for shared status/cooldown/limit/proxy fields!
@@ -527,6 +623,35 @@ class SupabaseSyncClient {
             local.locked_until = remoteLockedUntil;
             if (mappedPx) local.proxy_id = mappedPx.id;
             changed = true;
+          }
+        }
+
+        // Auto-import cookies JSON from Supabase if available & local doesn't have them (or remote is newer)
+        if (
+          this.driver &&
+          typeof this.driver.importCookies === 'function' &&
+          Array.isArray(ra.cookies_json) &&
+          ra.cookies_json.length > 0 &&
+          ra.cookie_status !== 'checkpoint'
+        ) {
+          const remoteTs = ra.cookies_updated_at ? Date.parse(ra.cookies_updated_at) : 0;
+          const localTs = local.cookies_synced_at ? Date.parse(local.cookies_synced_at) : 0;
+          const localMissing = local.cookie_status !== 'ok' || !(local.cookie_count > 0);
+          if (localMissing || (remoteTs > 0 && remoteTs > localTs && ra.last_machine !== this.machineName)) {
+            this._importingCookies.add(local.id);
+            try {
+              const imp = await this.driver.importCookies(local, ra.cookies_json, { silent: true });
+              local.cookies_synced_at = ra.cookies_updated_at || new Date().toISOString();
+              changed = true;
+              if (imp?.imported > 0) {
+                cookiesImported += 1;
+                this.log('info', `[Supabase] Đã nạp ${imp.imported}/${ra.cookies_json.length} cookie cho ${em} từ DB (dùng luôn, không cần login lại).`);
+              }
+            } catch {
+              // ignore cookie import error (e.g. running outside Electron)
+            } finally {
+              this._importingCookies.delete(local.id);
+            }
           }
         }
       }
