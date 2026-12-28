@@ -1996,7 +1996,12 @@ class MuseBrowserDriver {
           .map((el) => el.currentSrc || el.src)
           .filter(Boolean);
 
-        const msgs = [...document.querySelectorAll(${JSON.stringify(selectors.assistantMessage)})].filter((el) => inChatColumn(el));
+        // Prefer muse2api's exact agent bubble selector (excludes user uploads & .ms-auto right-aligned user bubbles!)
+        const agentBubbles = [...document.querySelectorAll('div[class*="hatch-agent-bubble-bg"]')]
+          .filter((e) => !e.closest('.ms-auto') && !e.closest('form') && inChatColumn(e));
+        const msgs = agentBubbles.length
+          ? agentBubbles
+          : [...document.querySelectorAll(${JSON.stringify(selectors.assistantMessage)})].filter((el) => inChatColumn(el));
         const lastText = msgs.length ? String(msgs[msgs.length - 1].innerText || '').trim() : '';
         // Also collect ALL text strictly AFTER this task's prompt bubble (catches Vietnamese upgrade/limit cards immediately!)
         let postAnchorText = '';
@@ -2017,7 +2022,7 @@ class MuseBrowserDriver {
           .filter((el) => el.offsetParent !== null)
           .map((el) => String(el.innerText || '').trim())
           .filter(Boolean);
-        const stopBtn = document.querySelector(${JSON.stringify(selectors.stopButton)});
+        const stopBtn = document.querySelector(${JSON.stringify(selectors.stopButton)}) || document.querySelector('button[aria-label*="Stop" i]');
         const isGenerating = Boolean(stopBtn && stopBtn.offsetParent !== null && !stopBtn.disabled);
         // Scope "Interrupted" markers strictly inside the chat column so stale right-panel history NEVER false-fails!
         const interruptedCount = [...document.querySelectorAll('div, span, p')]
@@ -2061,13 +2066,16 @@ class MuseBrowserDriver {
           if (!anchorEl) return true;
           return Boolean(anchorEl.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
         };
-        // Prefer official Muse presentation video card strictly AFTER this task's prompt bubble
-        const vidCards = [...document.querySelectorAll('[data-testid="hatch-chat-attachment-presentation-video"] [role="button"], [data-testid="hatch-chat-attachment-presentation-video"]')]
+        // Prefer muse2api's exact Muse presentation video card ("Open animated video ...") strictly AFTER prompt bubble
+        const rawVidContainers = [...document.querySelectorAll('[data-testid$="-presentation-video"]')]
           .filter((el) => isAfterAnchor(el));
-        if (vidCards.length) {
-          const newestCard = vidCards[vidCards.length - 1];
-          const btn = newestCard.closest('[role="button"], button, a') || newestCard.querySelector('[role="button"], button') || newestCard;
-          btn.click();
+        if (rawVidContainers.length) {
+          const newestWrap = rawVidContainers[rawVidContainers.length - 1];
+          const openBtn = [...newestWrap.querySelectorAll('*')].find((e) => /^Open (animated )?video/i.test(e.getAttribute('aria-label') || ''))
+            || newestWrap.closest('[role="button"], button, a')
+            || newestWrap.querySelector('[role="button"], button')
+            || newestWrap;
+          openBtn.click();
           return true;
         }
         const badges = [...document.querySelectorAll('*')].filter((el) => {
@@ -2101,6 +2109,18 @@ class MuseBrowserDriver {
           const statusClose = document.querySelector('[data-testid="hatch-status-panel-close"]');
           const statusPanel = statusClose ? (statusClose.closest('aside, section, [role="complementary"]') || statusClose.parentElement?.parentElement?.parentElement) : null;
           const found = [];
+          // Prefer real <video> mounted inside the open lightbox dialog (muse2api pattern: require videoWidth > 0!)
+          const dlg = [...document.querySelectorAll('[role=dialog],[aria-modal=true]')]
+            .find((d) => d.getClientRects().length > 0 && getComputedStyle(d).visibility !== 'hidden' && !d.querySelector('[data-testid="connector-announcement-row"]'));
+          if (dlg) {
+            for (const v of dlg.querySelectorAll('video')) {
+              const src = v.currentSrc || v.src || '';
+              if (src && v.videoWidth > 0 && !/avatar|mascot|idle|emoji|icon|hatch[-_]avatar|static\\/media/i.test(src)) {
+                found.push(src);
+              }
+            }
+            if (found.length) return [...new Set(found)];
+          }
           for (const el of document.querySelectorAll('video, video source')) {
             const v = el.tagName === 'SOURCE' ? el.closest('video') : el;
             if (statusPanel && v && statusPanel.contains(v)) continue;
@@ -2115,9 +2135,21 @@ class MuseBrowserDriver {
       if (urls.filter((u) => !seenVids.has(u)).length > 0) break;
     }
 
-    // Close lightbox modal cleanly
-    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
-    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+    // Close lightbox modal cleanly (muse2api button[aria-label="Close"] first, Escape fallback)
+    const closedBtn = await this._eval(
+      win,
+      `(() => {
+        const dlg = [...document.querySelectorAll('[role=dialog],[aria-modal=true]')].find((e) => e.getClientRects().length > 0);
+        if (!dlg) return 'none';
+        const c = [...dlg.querySelectorAll('button,[role=button]')].find((b) => /^(close|đóng|关闭|關閉)$/i.test((b.getAttribute('aria-label') || '').trim()));
+        if (c) { c.click(); return 'closed'; }
+        return 'no-close';
+      })()`
+    ).catch(() => 'err');
+    if (closedBtn !== 'closed') {
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+    }
     await sleep(300);
 
     return urls.filter((u) => !seenVids.has(u));
@@ -2144,6 +2176,16 @@ class MuseBrowserDriver {
             if (compRect && compRect.width > 100 && (r.left > compRect.right + 20 || r.right < compRect.left - 20)) return false;
             return true;
           });
+        // Prefer muse2api's exact full-res preview trigger ("Open generated image ...")
+        const genBtns = [...document.querySelectorAll('button[aria-label^="Open generated image"]')]
+          .filter((b) => {
+            const r = b.getBoundingClientRect();
+            return r.width > 0 && r.height > 0 && (!compRect || compRect.width <= 100 || (r.left <= compRect.right + 20 && r.right >= compRect.left - 20));
+          });
+        if (genBtns.length) {
+          genBtns[genBtns.length - 1].click();
+          return true;
+        }
         const img = imgs.find((el) => (el.currentSrc || el.src) === targetSrc) || null;
         if (!img) return false;
         const btn = img.closest('button, a, [role="button"]') || img;
@@ -2377,8 +2419,40 @@ class MuseBrowserDriver {
         throw err;
       }
 
+      // Open a clean, EMPTY /thread/new via Next.js router first (muse2api SOFT_NEW_THREAD pattern)
+      // — eliminates workspace disconnects & guarantees ZERO old videos/images/limit cards in the DOM!
       const openSideChat = async () => {
         await this._dismissPopups(win);
+        const softPushed = await this._eval(
+          win,
+          `(() => {
+            const router = window.next && window.next.router;
+            if (!location.hostname.endsWith('muse.ai') || !router || typeof router.push !== 'function') return false;
+            router.push('/thread/new');
+            return true;
+          })()`
+        ).catch(() => false);
+        if (softPushed) {
+          const freshDeadline = Date.now() + 6000;
+          while (Date.now() < freshDeadline) {
+            await sleep(350);
+            const isFresh = await this._eval(
+              win,
+              `(() => {
+                const body = document.body ? document.body.innerText : '';
+                const hydration = document.querySelector('[data-hatch-shell-hydration-state]');
+                const ready = document.readyState === 'complete'
+                  && !!document.querySelector('textarea')
+                  && (!hydration || hydration.getAttribute('data-hatch-shell-hydration-state') === 'hydrated')
+                  && !body.includes('Connecting...');
+                const bubbles = [...document.querySelectorAll('div[class*="hatch-agent-bubble-bg"]')].filter((e) => !e.closest('.ms-auto') && !e.closest('form'));
+                return ready && location.pathname === '/thread/new' && bubbles.length === 0;
+              })()`
+            ).catch(() => false);
+            if (isFresh) return true;
+          }
+        }
+        // Fallback: click UI chat switcher if Next.js router isn't exposed
         const chatSwitched = await this._eval(
           win,
           `(() => {
