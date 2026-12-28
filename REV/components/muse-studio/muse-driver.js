@@ -753,44 +753,60 @@ class MuseBrowserDriver {
     return '';
   }
 
-  async _reportProxyFailure(account, err) {
+  async _reportProxyFailure(account, err, { switchImmediately = false, cooldownOnSwitchMs = 60 * 1000 } = {}) {
     if (!account?.proxy_id) return null;
     const proxy = this.store.getProxy(account.proxy_id);
     if (!proxy) return null;
     const msg = String(err?.message || err || '');
-    const isHardProxyErr = /ERR_FAILED|ERR_PROXY|ERR_TUNNEL|ERR_TIMED_OUT|ERR_CONNECTION|Failed to fetch|net::ERR_/i.test(msg);
+    const isHardProxyErr = /ERR_FAILED|ERR_PROXY|ERR_TUNNEL|ERR_TIMED_OUT|ERR_CONNECTION|ERR_NAME_NOT_RESOLVED|ERR_EMPTY_RESPONSE|ERR_SSL|Failed to fetch|net::ERR_/i.test(msg);
     if (!isHardProxyErr) return null;
 
     const fails = (proxy.fail_count || 0) + 1;
     const totalErrors = (proxy.total_errors || 0) + 1;
-    if (fails < 3) {
-      this.store.updateProxy(proxy.id, { fail_count: fails, total_errors: totalErrors });
+    const nowIso = new Date().toISOString();
+    const shortErr = msg.slice(0, 120);
+
+    if (fails < 3 && !switchImmediately) {
+      this.store.updateProxy(proxy.id, {
+        fail_count: fails,
+        total_errors: totalErrors,
+        cooldown_reason: shortErr,
+        checked_at: nowIso,
+      });
       this.log('warn', `[Proxy ${proxy.name}] Lỗi (${fails}/3 liên tiếp, tổng ${totalErrors} lỗi) — giữ nguyên IP để tránh nhảy IP.`);
       return null;
     }
 
-    const until = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+    const lockMs = fails >= 3 ? 10 * 60 * 1000 : 5 * 60 * 1000;
+    const until = new Date(Date.now() + lockMs).toISOString();
     this.store.updateProxy(proxy.id, {
       status: 'cooldown',
-      fail_count: 0,
+      fail_count: fails >= 3 ? 0 : fails,
       total_errors: totalErrors,
       reassigned_count: (proxy.reassigned_count || 0) + 1,
       cooldown_until: until,
-      cooldown_reason: `Tạm khóa 10p (${msg.slice(0, 60)})`,
+      cooldown_reason: `Tạm khóa ${Math.round(lockMs / 60000)}p (${shortErr.slice(0, 60)})`,
+      checked_at: nowIso,
     });
-    this.log('warn', `[Proxy ${proxy.name}] Lỗi liên tiếp >= 3 lần → tạm khóa 10 phút và phân bổ lại proxy khác.`);
+    this.log(
+      'warn',
+      `[Proxy ${proxy.name}] Lỗi (${shortErr.slice(0, 60)}) → tạm khóa ${Math.round(lockMs / 60000)} phút, báo Supabase & đổi proxy khác.`
+    );
 
     const cap = this.store.getMaxAccountsPerProxy();
     const replacement = this.store.pickBestHealthyProxy(proxy.id, cap);
     if (replacement) {
-      // Anti-ban IP-switch cool-off: close old session + 60s cooldown before hitting Muse from a new IP
-      this.store.updateAccount(account.id, {
-        proxy_id: replacement.id,
-        cooldown_until: new Date(Date.now() + 60 * 1000).toISOString(),
-        cooldown_reason: 'Hạ nhiệt 60s khi đổi IP mới',
-      });
+      const accPatch = { proxy_id: replacement.id };
+      if (cooldownOnSwitchMs > 0) {
+        accPatch.cooldown_until = new Date(Date.now() + cooldownOnSwitchMs).toISOString();
+        accPatch.cooldown_reason = `Hạ nhiệt ${Math.round(cooldownOnSwitchMs / 1000)}s khi đổi IP mới`;
+      }
+      this.store.updateAccount(account.id, accPatch);
       this.closeAccount(account.id);
-      this.log('info', `[${account.name}] Đã chuyển sang proxy khỏe ${replacement.name} (hạ nhiệt 60s chống ban).`);
+      this.log(
+        'info',
+        `[${account.name}] Đã chuyển sang proxy khỏe ${replacement.name}${cooldownOnSwitchMs > 0 ? ` (hạ nhiệt ${Math.round(cooldownOnSwitchMs / 1000)}s chống ban)` : ' (thử login lại ngay)'}.`
+      );
       return replacement;
     }
     if (this.store.isHmaAvailable()) {
@@ -845,22 +861,37 @@ class MuseBrowserDriver {
         })
         : Promise.resolve();
 
-      try {
-        await Promise.all([
-          this._loadUrlWithTimeout(win, settings.app_url || DEFAULT_APP_URL, 35000),
-          preSnapPromise,
-        ]);
-      } catch (loadErr) {
-        const switched = await this._reportProxyFailure(account, loadErr);
-        if (switched) {
-          account = this.store.getAccount(account.id) || account;
-          slot = await this.acquireSlot(account, { visible: useVisible, held: false });
-          win = slot.win;
-          await this._loadUrlWithTimeout(win, settings.app_url || DEFAULT_APP_URL, 35000);
-        } else {
-          throw loadErr;
+      let loaded = false;
+      let lastLoadErr = null;
+      for (let attempt = 0; attempt < 3 && !loaded; attempt += 1) {
+        try {
+          if (attempt === 0) {
+            await Promise.all([
+              this._loadUrlWithTimeout(win, settings.app_url || DEFAULT_APP_URL, 35000),
+              preSnapPromise,
+            ]);
+          } else {
+            await this._loadUrlWithTimeout(win, settings.app_url || DEFAULT_APP_URL, 35000);
+          }
+          loaded = true;
+        } catch (loadErr) {
+          lastLoadErr = loadErr;
+          if (attempt >= 2) break;
+          const switched = await this._reportProxyFailure(account, loadErr, {
+            switchImmediately: true,
+            cooldownOnSwitchMs: 0,
+          });
+          if (switched && !switched.hmaFallback) {
+            onStep?.(`Proxy lỗi → đã báo Supabase & đổi sang ${switched.name}, đang thử lại…`);
+            account = this.store.getAccount(account.id) || account;
+            slot = await this.acquireSlot(account, { visible: useVisible, held: false });
+            win = slot.win;
+          } else {
+            break;
+          }
         }
       }
+      if (!loaded) throw lastLoadErr || new Error('ERR_FAILED: Không tải được trang Muse.');
 
       // Smart multi-step wait loop (up to 18s): handles redirects (muse.ai -> auth.meta.com),
       // auto-clicks login gate buttons ("Continue with email", "Log in", "Meta", etc.),
@@ -1127,7 +1158,7 @@ class MuseBrowserDriver {
       return { ok: false, error: 'Đã nhập OTP nhưng chưa thấy giao diện Muse — hãy kiểm tra cửa sổ tài khoản.' };
     } catch (err) {
       const msg = String(err?.message || err || '');
-      if (/ERR_PROXY_CONNECTION_FAILED|ERR_TIMED_OUT|ERR_CONNECTION_REFUSED|ERR_TUNNEL_CONNECTION_FAILED|ERR_NAME_NOT_RESOLVED/i.test(msg)) {
+      if (/ERR_FAILED|ERR_PROXY|ERR_TIMED_OUT|ERR_CONNECTION|ERR_TUNNEL|ERR_NAME_NOT_RESOLVED|ERR_EMPTY_RESPONSE|ERR_SSL|net::ERR_/i.test(msg)) {
         destroyOnFail = true;
       }
       throw err;
