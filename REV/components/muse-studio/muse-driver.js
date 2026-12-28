@@ -803,13 +803,15 @@ class MuseBrowserDriver {
    * Auto-login one account using email + mailbox OTP code polling.
    * Stops and reveals the window if CAPTCHA/human verification appears (never bypasses it).
    */
-  async autoLoginWithMailbox(account, { isAborted, onStep } = {}) {
+  async autoLoginWithMailbox(account, { isAborted, onStep, visible } = {}) {
     if (!account.email) throw new Error('Tài khoản chưa có email.');
     const settings = this.store.getSettings();
     const selectors = loadSelectors(settings.selectors);
-    let slot = await this.acquireSlot(account, { visible: true, held: false });
+    const useVisible = typeof visible === 'boolean' ? visible : (settings.browser_visibility === 'visible');
+    let slot = await this.acquireSlot(account, { visible: useVisible, held: false });
     let win = slot.win;
     let hideOnFinish = false;
+    let destroyOnFail = false;
 
     try {
       onStep?.('Đang mở trang đăng nhập Muse…');
@@ -1106,9 +1108,20 @@ class MuseBrowserDriver {
         cookie_checked_at: new Date().toISOString(),
       });
       return { ok: false, error: 'Đã nhập OTP nhưng chưa thấy giao diện Muse — hãy kiểm tra cửa sổ tài khoản.' };
+    } catch (err) {
+      const msg = String(err?.message || err || '');
+      if (/ERR_PROXY_CONNECTION_FAILED|ERR_TIMED_OUT|ERR_CONNECTION_REFUSED|ERR_TUNNEL_CONNECTION_FAILED|ERR_NAME_NOT_RESOLVED/i.test(msg)) {
+        destroyOnFail = true;
+      }
+      throw err;
     } finally {
       this.releaseSlot(account.id, slot);
-      if (hideOnFinish && settings.browser_visibility !== 'visible' && !slot.held && win && !win.isDestroyed()) {
+      if (destroyOnFail && !slot.held && win && !win.isDestroyed()) {
+        try {
+          win.__forceClose = true;
+          win.destroy();
+        } catch {}
+      } else if (hideOnFinish && settings.browser_visibility !== 'visible' && !slot.held && win && !win.isDestroyed()) {
         this._applyVisibility(win, settings.browser_visibility || 'offscreen', false);
       }
     }
@@ -2441,7 +2454,13 @@ class MuseBrowserDriver {
             sawWorkingAck = true;
           }
           if (kind === 'unsupported') {
-            this.log('warn', `[${account.name}] ${task.name}: Muse báo không hỗ trợ (${curText.slice(0, 120)}) → chuyển TK khác`);
+            const until = new Date(Date.now() + 24 * 60 * 60 * 1000);
+            this.store.updateAccount(account.id, {
+              cooldown_until: until.toISOString(),
+              cooldown_reason: wantVideo ? 'Không hỗ trợ tạo video (khóa vùng/TK)' : 'Không hỗ trợ tính năng',
+              consecutive_errors: (account.consecutive_errors || 0) + 1,
+            });
+            this.log('warn', `[${account.name}] ${task.name}: Muse báo không hỗ trợ (${curText.slice(0, 120)}) → tạm nghỉ 24h & chuyển TK khác`);
             const err = new Error(`Muse không hỗ trợ tính năng này trên tài khoản hiện tại: ${curText.slice(0, 160)}`);
             err.code = 'UNSUPPORTED';
             err.failover = true;
