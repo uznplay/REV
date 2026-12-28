@@ -268,6 +268,14 @@ function getMuseComponentVersion() {
           sendJson(res, 200, { ok: true, queued });
           return true;
         }
+        if (action === 'resume_pending') {
+          sendJson(res, 200, engine.resumePendingTasks());
+          return true;
+        }
+        if (action === 'dismiss_pending') {
+          sendJson(res, 200, engine.dismissPendingTasks());
+          return true;
+        }
         if (action === 'stop' || action === 'stop_all') {
           if (action === 'stop' && ids.length) engine.stopTasks(ids); else engine.stopAll();
           sendJson(res, 200, { ok: true });

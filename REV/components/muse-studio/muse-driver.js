@@ -2454,13 +2454,13 @@ class MuseBrowserDriver {
             sawWorkingAck = true;
           }
           if (kind === 'unsupported') {
-            const until = new Date(Date.now() + 24 * 60 * 60 * 1000);
+            const until = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
             this.store.updateAccount(account.id, {
               cooldown_until: until.toISOString(),
-              cooldown_reason: wantVideo ? 'Không hỗ trợ tạo video (khóa vùng/TK)' : 'Không hỗ trợ tính năng',
+              cooldown_reason: wantVideo ? 'Hạn chế vùng/TK (nghỉ 7 ngày)' : 'Không hỗ trợ tính năng (nghỉ 7 ngày)',
               consecutive_errors: (account.consecutive_errors || 0) + 1,
             });
-            this.log('warn', `[${account.name}] ${task.name}: Muse báo không hỗ trợ (${curText.slice(0, 120)}) → tạm nghỉ 24h & chuyển TK khác`);
+            this.log('warn', `[${account.name}] ${task.name}: Muse báo hạn chế/không hỗ trợ (${curText.slice(0, 120)}) → tạm nghỉ 7 ngày & chuyển TK khác`);
             const err = new Error(`Muse không hỗ trợ tính năng này trên tài khoản hiện tại: ${curText.slice(0, 160)}`);
             err.code = 'UNSUPPORTED';
             err.failover = true;

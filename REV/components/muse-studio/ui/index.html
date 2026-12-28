@@ -395,6 +395,13 @@
     <main class="main">
       <!-- STUDIO -->
       <section class="page active" id="page-studio">
+        <div id="pendingResumeBanner" style="display:none;margin-bottom:10px;padding:10px 14px;border-radius:10px;background:#fff7ed;border:1px solid #fdba74;align-items:center;justify-content:space-between;gap:12px;">
+          <span id="pendingResumeText" style="font-size:13px;font-weight:600;color:#9a3412;">Phát hiện tác vụ dang dở từ phiên trước — bạn có muốn chạy tiếp không?</span>
+          <div class="row" style="gap:8px;flex-shrink:0;">
+            <button class="btn sm primary" id="btnResumePending">Chạy tiếp</button>
+            <button class="btn sm ghost" id="btnDismissPending">Để sau</button>
+          </div>
+        </div>
         <div class="row" style="justify-content:space-between">
           <div class="row">
             <span class="muted" style="font-weight:600">Dự án</span>
@@ -1013,6 +1020,16 @@ function renderAll() {
   $('#navAccCount').textContent = d.accounts.length;
   $('#navProxyCount').textContent = d.proxies.length;
   if (d.museVersion) $('#museVersionBadge').textContent = 'v' + d.museVersion;
+  const prb = $('#pendingResumeBanner');
+  if (prb) {
+    const cnt = Number(d.pendingResumeCount || 0);
+    if (cnt > 0) {
+      prb.style.display = 'flex';
+      $('#pendingResumeText').textContent = `Phát hiện ${cnt} tác vụ dang dở/chờ từ phiên trước — bạn có muốn chạy tiếp không?`;
+    } else {
+      prb.style.display = 'none';
+    }
+  }
   $('#quickVis').value = d.settings.browser_visibility || 'offscreen';
 
   $('#projectSelect').innerHTML = d.projects.map((p) =>
@@ -1372,6 +1389,18 @@ $('#btnStopSel').onclick = () => api('POST', '/api/muse/tasks/action', { action:
 $('#btnDelSel').onclick = () => { if (S.selectedIds.size && confirm('Xoá tác vụ đã chọn?')) api('POST', '/api/muse/tasks/action', { action: 'delete', ids: [...S.selectedIds] }).then(() => { S.selectedIds.clear(); refresh(); }); };
 $('#btnMerge').onclick = () => api('POST', '/api/muse/merge', { projectId: S.projectId, taskIds: [...S.selectedIds] }).then((r) => { alert('Đã ghép: ' + r.merge.path); refresh(); }).catch((e) => alert(e.message));
 $('#btnRefresh').onclick = refresh;
+if ($('#btnResumePending')) {
+  $('#btnResumePending').onclick = async () => {
+    await api('/api/muse/tasks/action', { method: 'POST', body: JSON.stringify({ action: 'resume_pending' }) });
+    await refresh();
+  };
+}
+if ($('#btnDismissPending')) {
+  $('#btnDismissPending').onclick = async () => {
+    await api('/api/muse/tasks/action', { method: 'POST', body: JSON.stringify({ action: 'dismiss_pending' }) });
+    await refresh();
+  };
+}
 
 // Library
 $('#btnLibRefresh').onclick = loadLibrary;

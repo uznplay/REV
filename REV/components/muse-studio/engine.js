@@ -77,6 +77,7 @@ class MuseEngine extends EventEmitter {
 
     this._startupCheckPromise = this.reconcileHmaAvailability({ retries: 3, source: 'boot' }).catch(() => null);
 
+    this._pendingResumeIds = [];
     this._startLoops();
     this._recoverInterruptedTasks();
   }
@@ -89,7 +90,7 @@ class MuseEngine extends EventEmitter {
       if (t.status === 'running') {
         t.status = 'wait';
         t.progress = 0;
-        t.message = 'Khôi phục sau sự cố — chuẩn bị chạy lại';
+        t.message = 'Tạm dừng từ phiên trước — chờ xác nhận chạy tiếp';
         t.updated_at = new Date().toISOString();
         recoveredRunning += 1;
       }
@@ -99,22 +100,40 @@ class MuseEngine extends EventEmitter {
     }
     if (!recoverIds.length) return;
     if (recoveredRunning > 0) this.store.saveSync();
-    const timer = setTimeout(() => {
-      let added = 0;
-      for (const id of recoverIds) {
-        const cur = this.store.getTask(id);
-        if (!cur || cur.status !== 'wait') continue;
-        if (this.running.has(id) || this.queue.includes(id)) continue;
-        this.queue.push(id);
-        added += 1;
-      }
-      if (added > 0) {
-        this.log('warn', `Khôi phục ${added} tác vụ dang dở/chờ từ phiên trước (${recoveredRunning} đang chạy) — tự động chạy tiếp.`);
-        this._emitState();
-        this._dispatch();
-      }
-    }, 2500);
-    if (timer.unref) timer.unref();
+    this._pendingResumeIds = recoverIds;
+    this.log(
+      'warn',
+      `Phát hiện ${recoverIds.length} tác vụ dang dở/chờ từ phiên trước (${recoveredRunning} đang chạy) — tạm dừng, chờ bạn xác nhận chạy tiếp.`
+    );
+  }
+
+  resumePendingTasks() {
+    const ids = Array.isArray(this._pendingResumeIds) ? this._pendingResumeIds.slice() : [];
+    const tasks = Array.isArray(this.store?.data?.tasks) ? this.store.data.tasks : [];
+    const targetIds = ids.length ? ids : tasks.filter((t) => t.status === 'wait').map((t) => t.id);
+    this._pendingResumeIds = [];
+    let added = 0;
+    for (const id of targetIds) {
+      const cur = this.store.getTask(id);
+      if (!cur || cur.status !== 'wait') continue;
+      if (this.running.has(id) || this.queue.includes(id)) continue;
+      this.queue.push(id);
+      added += 1;
+    }
+    if (added > 0) {
+      this.log('info', `Người dùng xác nhận chạy tiếp ${added} tác vụ dang dở/chờ.`);
+      this._emitState();
+      this._dispatch();
+    }
+    return { ok: true, resumed: added };
+  }
+
+  dismissPendingTasks() {
+    const count = (this._pendingResumeIds || []).length;
+    this._pendingResumeIds = [];
+    this.log('info', `Đã bỏ qua tự chạy tiếp ${count} tác vụ từ phiên trước (giữ ở trạng thái chờ).`);
+    this._emitState();
+    return { ok: true, dismissed: count };
   }
 
   _startLoops() {
@@ -452,7 +471,7 @@ class MuseEngine extends EventEmitter {
     return this.getBatchLoginStatus();
   }
 
-  async startBatchLogin(entries = [], { concurrency = 1 } = {}) {
+  async startBatchLogin(entries = [], { concurrency = 1, visible } = {}) {
     if (this._batchLogin.active) {
       return { ok: false, error: 'Auto Batch Login đang chạy — hãy chờ hoặc bấm Dừng.' };
     }
@@ -561,6 +580,7 @@ class MuseEngine extends EventEmitter {
           try {
             const res = await this.driver.autoLoginWithMailbox(acc, {
               isAborted: () => this._batchLogin.aborted,
+              visible,
               onStep: (msg) => {
                 item.step = msg;
                 this._emitState();
@@ -692,6 +712,7 @@ class MuseEngine extends EventEmitter {
     }));
     return {
       summary: this.getSummary(),
+      pendingResumeCount: (this._pendingResumeIds || []).length,
       hma: this.getHmaSummary(),
       projects,
       activeProjectId,
@@ -1180,7 +1201,7 @@ class MuseEngine extends EventEmitter {
       'info',
       `[Auto Login] Đang thiếu ${missing} TK để đạt ${targetAccs} luồng — tự động đăng nhập ${candidates.length} TK dự phòng (song song: ${loginConc}): ${candidates.map((a) => a.name).join(', ')}`
     );
-    this.startBatchLogin(entries, { concurrency: loginConc }).catch((err) => {
+    this.startBatchLogin(entries, { concurrency: loginConc, visible: false }).catch((err) => {
       this.log('warn', `[Auto Login] Không thể tự khởi động Batch Login: ${err?.message || err}`);
     });
   }
