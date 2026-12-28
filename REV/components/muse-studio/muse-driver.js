@@ -2232,25 +2232,44 @@ class MuseBrowserDriver {
 
   _throwQuotaOrLimit(account, kind, rawText) {
     const now = Date.now();
+    const fresh = this.store.getAccount(account.id) || account;
     const isWeekly = kind === 'weekly_limit';
     const isDaily = kind === 'daily_limit';
     const isHourly = !isWeekly && !isDaily && (/hourly|rate\s*limit|too many requests|slow down/i.test(String(rawText || '')));
     const waitMs = isWeekly
       ? 7 * 24 * 60 * 60 * 1000
       : (isDaily ? 24 * 60 * 60 * 1000 : (isHourly ? 65 * 60 * 1000 : 12 * 60 * 60 * 1000));
-    const until = new Date(now + waitMs);
+
+    // Preserve existing unlock timestamp if already in an active cooldown of same/longer tier
+    // (never push a 7-day weekly limit back to now+7d when an account is accidentally re-hit!)
+    const existingCd = fresh.cooldown_until ? Date.parse(fresh.cooldown_until) : 0;
+    const existingReason = String(fresh.cooldown_reason || fresh.quota_text || '').toLowerCase();
+    const existingIsWeekly = /weekly|tuần|7 ngày/.test(existingReason);
+    const existingIsDaily = /daily|24h/.test(existingReason);
+    const shouldKeepExisting =
+      existingCd > now && (
+        (isWeekly && existingIsWeekly) ||
+        (isDaily && (existingIsDaily || existingIsWeekly)) ||
+        isHourly
+      );
+    const until = shouldKeepExisting ? new Date(existingCd) : new Date(now + waitMs);
     const label = isWeekly
       ? 'Weekly limit (nghỉ 7 ngày)'
       : (isDaily ? 'Daily limit (nghỉ 24h)' : (isHourly ? 'Hourly limit (nghỉ 65p)' : 'Hết hạn mức'));
     this.store.updateAccount(account.id, {
       quota_exhausted: !isHourly,
-      quota_percent: isHourly ? (account.quota_percent || 0) : 100,
+      quota_percent: isHourly ? (fresh.quota_percent || 0) : 100,
       quota_text: label,
-      quota_reset: isWeekly ? until.toLocaleDateString('vi-VN') : until.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
+      quota_reset: isWeekly || existingIsWeekly
+        ? until.toLocaleDateString('vi-VN')
+        : until.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
       quota_checked_at: new Date().toISOString(),
       cooldown_until: until.toISOString(),
       cooldown_reason: label,
     });
+    if (shouldKeepExisting) {
+      this.log('info', `[${account.name}] Vẫn đang ${label} — giữ nguyên mốc mở khóa cũ (${until.toLocaleString('vi-VN')}), không cộng dồn.`);
+    }
     const err = new Error(`Tài khoản hết hạn mức (${label}): ${String(rawText || '').slice(0, 140)}`);
     err.code = isWeekly ? 'WEEKLY_LIMIT' : (isDaily ? 'DAILY_LIMIT' : (isHourly ? 'HOURLY_LIMIT' : 'QUOTA_EXHAUSTED'));
     err.failover = true;
@@ -2605,13 +2624,20 @@ class MuseBrowserDriver {
             sawWorkingAck = true;
           }
           if (kind === 'unsupported') {
-            const until = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+            const freshAcc = this.store.getAccount(account.id) || account;
+            const prevCd = freshAcc.cooldown_until ? Date.parse(freshAcc.cooldown_until) : 0;
+            const prevIsRestrict = /hạn chế|vùng|region|không hỗ trợ|unsupported/i.test(String(freshAcc.cooldown_reason || ''));
+            const keepPrev = prevCd > Date.now() && prevIsRestrict;
+            const until = keepPrev ? new Date(prevCd) : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
             this.store.updateAccount(account.id, {
               cooldown_until: until.toISOString(),
               cooldown_reason: wantVideo ? 'Hạn chế vùng/TK (nghỉ 7 ngày)' : 'Không hỗ trợ tính năng (nghỉ 7 ngày)',
-              consecutive_errors: (account.consecutive_errors || 0) + 1,
+              consecutive_errors: (freshAcc.consecutive_errors || 0) + 1,
             });
-            this.log('warn', `[${account.name}] ${task.name}: Muse báo hạn chế/không hỗ trợ (${curText.slice(0, 120)}) → tạm nghỉ 7 ngày & chuyển TK khác`);
+            this.log(
+              'warn',
+              `[${account.name}] ${task.name}: Muse báo hạn chế/không hỗ trợ (${curText.slice(0, 120)}) → ${keepPrev ? `giữ nguyên mốc mở khóa cũ (${until.toLocaleDateString('vi-VN')})` : 'tạm nghỉ 7 ngày'} & chuyển TK khác`
+            );
             const err = new Error(`Muse không hỗ trợ tính năng này trên tài khoản hiện tại: ${curText.slice(0, 160)}`);
             err.code = 'UNSUPPORTED';
             err.failover = true;
