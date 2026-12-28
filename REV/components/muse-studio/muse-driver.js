@@ -1776,19 +1776,37 @@ class MuseBrowserDriver {
         };
 
         const badMediaRe = ${BAD_MEDIA_URL_RE};
-        const imgs = [...document.querySelectorAll(${JSON.stringify(selectors.mediaImg)})]
+        // ALLOWLIST FIRST (target ONLY real Muse-generated chat image attachments!)
+        // Eliminates ALL false-positives from mascots, connector plugs, landing hero images, and promos —
+        // even if Muse hosts marketing assets on scontent.xx.fbcdn.net at 2300x2300!
+        const attImgs = [...document.querySelectorAll('[data-testid="hatch-chat-attachment-presentation-image"] img')]
           .filter((el) => {
             if (!inChatColumn(el)) return false;
             const w = el.naturalWidth || el.width || 0;
             const h = el.naturalHeight || el.height || 0;
-            if (Math.max(w, h) < 280) return false;
+            if (Math.max(w, h) < 120) return false;
             const src = el.currentSrc || el.src || '';
-            if (!src || badMediaRe.test(src)) return false;
-            return true;
+            return Boolean(src) && !badMediaRe.test(src);
           })
           .sort((a, b) => ((b.naturalWidth || b.width || 0) * (b.naturalHeight || b.height || 0)) - ((a.naturalWidth || a.width || 0) * (a.naturalHeight || a.height || 0)))
           .map((el) => el.currentSrc || el.src)
           .filter(Boolean);
+        // Only fall back to generic mediaImg selector when Muse does NOT render any presentation container on the page
+        const hasHatchShell = Boolean(document.querySelector('[data-testid="hatch-chat-compose"], [data-testid="hatch-dock-rail"], [data-testid="hatch-chat-attachment-presentation-image"], [data-testid="hatch-chat-attachment-presentation-file"], [data-testid="hatch-chat-attachment-presentation-video"]'));
+        const imgs = hasHatchShell
+          ? attImgs
+          : [...document.querySelectorAll(${JSON.stringify(selectors.mediaImg)})]
+              .filter((el) => {
+                if (!inChatColumn(el)) return false;
+                const w = el.naturalWidth || el.width || 0;
+                const h = el.naturalHeight || el.height || 0;
+                if (Math.max(w, h) < 280) return false;
+                const src = el.currentSrc || el.src || '';
+                return Boolean(src) && !badMediaRe.test(src);
+              })
+              .sort((a, b) => ((b.naturalWidth || b.width || 0) * (b.naturalHeight || b.height || 0)) - ((a.naturalWidth || a.width || 0) * (a.naturalHeight || a.height || 0)))
+              .map((el) => el.currentSrc || el.src)
+              .filter(Boolean);
 
         const isMascotOrUiVideo = (v, src) => {
           if (!v || !src) return true;
@@ -1943,7 +1961,7 @@ class MuseBrowserDriver {
         const comp = document.querySelector(${JSON.stringify(selectors.composer)});
         const compRect = comp ? comp.getBoundingClientRect() : null;
         const targetSrc = ${JSON.stringify(previewUrls[previewUrls.length - 1])};
-        const imgs = [...document.querySelectorAll(${JSON.stringify(selectors.mediaImg)})]
+        const imgs = [...document.querySelectorAll('[data-testid="hatch-chat-attachment-presentation-image"] img, ' + ${JSON.stringify(selectors.mediaImg)})]
           .filter((el) => {
             if (el.closest('[role="dialog"]')) return false;
             if (el.closest('[data-message-author-role="user"], [data-testid*="user-message" i]')) return false;
@@ -1952,7 +1970,7 @@ class MuseBrowserDriver {
             if (compRect && compRect.width > 100 && (r.left > compRect.right + 20 || r.right < compRect.left - 20)) return false;
             return true;
           });
-        const img = imgs.find((el) => (el.currentSrc || el.src) === targetSrc) || imgs[imgs.length - 1];
+        const img = imgs.find((el) => (el.currentSrc || el.src) === targetSrc) || null;
         if (!img) return false;
         const btn = img.closest('button, a, [role="button"]') || img;
         btn.click();
@@ -1968,7 +1986,7 @@ class MuseBrowserDriver {
       fullUrls = await this._eval(
         win,
         `(() => {
-          const dlg = document.querySelector('[role="dialog"]');
+          const dlg = [...document.querySelectorAll('[role="dialog"]')].find((d) => !d.querySelector('[data-testid="connector-announcement-row"]'));
           if (!dlg) return [];
           const out = [];
           const dl = dlg.querySelector('a[download][href], a[href*="download" i]');
@@ -2330,13 +2348,13 @@ class MuseBrowserDriver {
           }
         }
 
-        // Network Sniffer fallback: catches real generated .mp4 or >=120KB image directly from network responses
-        if (candidates.length === 0) {
+        // Network Sniffer fallback: VIDEO ONLY!
+        // Never use blind network image sniffing because Muse serves mascots, landing hero art,
+        // and connector illustrations at 2300x2300 on scontent.xx.fbcdn.net.
+        if (wantVideo && candidates.length === 0) {
           const netBucket = this._netMediaByWcId.get(win.webContents.id);
           if (netBucket) {
-            const netHits = wantVideo
-              ? netBucket.vids.filter((u) => isFreshUrl(u))
-              : netBucket.imgs.filter((u) => isFreshUrl(u));
+            const netHits = netBucket.vids.filter((u) => isFreshUrl(u));
             if (netHits.length > 0) {
               candidates = netHits;
             }
