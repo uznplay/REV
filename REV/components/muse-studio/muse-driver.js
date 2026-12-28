@@ -2230,6 +2230,127 @@ class MuseBrowserDriver {
   }
 
   /**
+   * muse2api-compatible text/code chat runner for using logged-in Muse accounts
+   * (including video-weekly-limited accounts!) as parallel sub-agent workers for Gemini Master Orchestrator.
+   */
+  async chat(account, { prompt, timeoutSec = 120, closeAfterChat = true } = {}) {
+    const startedAt = Date.now();
+    const settings = this.store.getSettings();
+    const selectors = loadSelectors(settings.selectors);
+    const textPrompt = String(prompt || '').trim();
+    if (!textPrompt) throw new Error('Prompt trống.');
+
+    const slot = await this.acquireSlot(account, { visible: false, held: false });
+    const win = slot.win;
+    const slimSes = win && !win.isDestroyed() ? win.webContents.session : null;
+    if (slimSes) slimSes.__museSlimLogin = true; // Sub-agent chat doesn't need heavy images/videos!
+
+    try {
+      const nav = await this._gotoMuse(win, settings.app_url || DEFAULT_APP_URL);
+      if (!nav.ok) {
+        if (nav.detour === 'login' || nav.detour === 'checkpoint') {
+          this._handleDetourStatus(account, nav.detour, nav.url);
+        }
+        const err = new Error(`Tài khoản bị chuyển hướng (${nav.detour}): ${nav.url}`);
+        err.code = 'ACCOUNT_DETOUR';
+        throw err;
+      }
+
+      await this._ensureSessionAndWakeVm(win, account);
+      await this._dismissPopups(win);
+
+      // Soft-route to a completely empty /thread/new (muse2api pattern)
+      const softPushed = await this._eval(
+        win,
+        `(() => {
+          const router = window.next && window.next.router;
+          if (!location.hostname.endsWith('muse.ai') || !router || typeof router.push !== 'function') return false;
+          router.push('/thread/new');
+          return true;
+        })()`
+      ).catch(() => false);
+      if (softPushed) {
+        const freshDl = Date.now() + 6000;
+        while (Date.now() < freshDl) {
+          await sleep(300);
+          const ok = await this._eval(
+            win,
+            `(() => {
+              const hydration = document.querySelector('[data-hatch-shell-hydration-state]');
+              const ready = document.readyState === 'complete'
+                && !!document.querySelector('textarea')
+                && (!hydration || hydration.getAttribute('data-hatch-shell-hydration-state') === 'hydrated');
+              const bubbles = [...document.querySelectorAll('div[class*="hatch-agent-bubble-bg"]')].filter((e) => !e.closest('.ms-auto') && !e.closest('form'));
+              return ready && location.pathname === '/thread/new' && bubbles.length === 0;
+            })()`
+          ).catch(() => false);
+          if (ok) break;
+        }
+      }
+
+      await this._sendPrompt(win, selectors, textPrompt);
+      const deadline = Date.now() + Math.max(20, Number(timeoutSec) || 120) * 1000;
+      let lastText = '';
+      let stablePolls = 0;
+
+      while (Date.now() < deadline) {
+        await sleep(1100);
+        await this._denyInlineApprovals(win);
+        const state = await this._eval(
+          win,
+          `(() => {
+            const bubbles = [...document.querySelectorAll('div[class*="hatch-agent-bubble-bg"]')]
+              .filter((e) => !e.closest('.ms-auto') && !e.closest('form'));
+            const last = bubbles.length ? String(bubbles[bubbles.length - 1].innerText || '').trim() : '';
+            const stop = document.querySelector('button[aria-label*="Stop" i]');
+            const generating = Boolean(stop && stop.offsetParent !== null && !stop.disabled);
+            return { count: bubbles.length, last, generating };
+          })()`
+        ).catch(() => ({ count: 0, last: '', generating: false }));
+
+        if (state.count > 0 && state.last) {
+          if (state.last === lastText && !state.generating) {
+            stablePolls += 1;
+            if (stablePolls >= 2) {
+              return {
+                ok: true,
+                text: lastText,
+                accountId: account.id,
+                accountName: account.name,
+                elapsedMs: Date.now() - startedAt,
+              };
+            }
+          } else {
+            lastText = state.last;
+            stablePolls = 0;
+          }
+        }
+      }
+      if (lastText) {
+        return {
+          ok: true,
+          text: lastText,
+          partial: true,
+          accountId: account.id,
+          accountName: account.name,
+          elapsedMs: Date.now() - startedAt,
+        };
+      }
+      throw new Error(`Hết thời gian chờ phản hồi chat (${timeoutSec}s).`);
+    } finally {
+      if (slimSes) slimSes.__museSlimLogin = false;
+      this.releaseSlot(account.id, slot);
+      if (closeAfterChat && !slot.held && win && !win.isDestroyed()) {
+        try {
+          win.__forceClose = true;
+          win.destroy();
+        } catch {}
+        this._getPool(account.id);
+      }
+    }
+  }
+
+  /**
    * muse2api-style session verification + VM wake API (runs strictly through the account's own
    * Electron session so it inherits exact cookies & proxy with zero real-IP leak).
    */

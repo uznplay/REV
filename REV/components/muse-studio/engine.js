@@ -1674,6 +1674,106 @@ class MuseEngine extends EventEmitter {
       this._emitState();
     }
   }
+  /**
+   * Pick a logged-in Muse account for text/code sub-agent chat.
+   * Explicitly INCLUDES video-weekly-limited accounts since Muse chat remains usable!
+   */
+  _pickChatAccount(excludeIds = new Set()) {
+    const accounts = this.store.listAccounts().filter((a) => {
+      if (!a || a.enabled === false) return false;
+      if (a.cookie_status !== 'ok') return false;
+      if (excludeIds.has(a.id)) return false;
+      if (this._chatBusyAccounts && this._chatBusyAccounts.has(a.id)) return false;
+      return true;
+    });
+    if (!accounts.length) return null;
+    // Prefer accounts with healthy proxy first, then video-limited (free up fresh accounts for video!)
+    const sorted = [...accounts].sort((a, b) => {
+      const aPx = this.store.hasHealthyProxy(a) ? 0 : 1;
+      const bPx = this.store.hasHealthyProxy(b) ? 0 : 1;
+      if (aPx !== bPx) return aPx - bPx;
+      const aLim = a.quota_exhausted ? 0 : 1;
+      const bLim = b.quota_exhausted ? 0 : 1;
+      return aLim - bLim;
+    });
+    this._chatCursor = (Number(this._chatCursor) || 0) % sorted.length;
+    const picked = sorted[this._chatCursor];
+    this._chatCursor = (this._chatCursor + 1) % sorted.length;
+    return picked;
+  }
+
+  async runChat({ prompt, model = 'muse-subagent', timeoutSec = 120, maxFailover = 3 } = {}) {
+    if (!this._chatBusyAccounts) this._chatBusyAccounts = new Set();
+    const tried = new Set();
+    let lastErr = null;
+    const attempts = Math.max(1, Math.min(5, Number(maxFailover) || 3));
+    for (let i = 0; i < attempts; i += 1) {
+      const acc = this._pickChatAccount(tried);
+      if (!acc) {
+        if (!lastErr) throw new Error('Không còn tài khoản Muse nào đã đăng nhập (cookie OK) khả dụng cho chat sub-agent.');
+        break;
+      }
+      tried.add(acc.id);
+      this._chatBusyAccounts.add(acc.id);
+      try {
+        this.log('info', `[Sub-Agent · ${model}] Giao tác vụ cho ${acc.name} (${acc.quota_exhausted ? 'TK limit video → tận dụng chat' : 'TK sẵn sàng'})`);
+        const res = await this.driver.chat(acc, { prompt, timeoutSec, closeAfterChat: true });
+        return { ...res, model };
+      } catch (err) {
+        lastErr = err;
+        this.log('warn', `[Sub-Agent · ${model}] ${acc.name} lỗi: ${err?.message || err} → chuyển TK khác.`);
+      } finally {
+        this._chatBusyAccounts.delete(acc.id);
+      }
+    }
+    throw lastErr || new Error('Tất cả tài khoản sub-agent đều lỗi.');
+  }
+
+  async delegateSubagents({ tasks = [], maxConcurrency = 3, timeoutSec = 120, model = 'muse-subagent' } = {}) {
+    const list = (Array.isArray(tasks) ? tasks : []).filter((t) => t && String(t.prompt || '').trim());
+    if (!list.length) return { ok: true, total: 0, succeeded: 0, failed: 0, results: [] };
+    const workers = Math.max(1, Math.min(8, Number(maxConcurrency) || 3));
+    const results = new Array(list.length);
+    let idx = 0;
+    let succeeded = 0;
+    let failed = 0;
+
+    await Promise.all(
+      Array.from({ length: Math.min(workers, list.length) }, async () => {
+        while (idx < list.length) {
+          const cur = idx;
+          idx += 1;
+          const t = list[cur];
+          const rolePrefix = t.role ? `[Role: ${t.role}]\n` : '';
+          try {
+            const out = await this.runChat({
+              prompt: rolePrefix + String(t.prompt).trim(),
+              model: t.model || model,
+              timeoutSec: Number(t.timeoutSec) || timeoutSec,
+            });
+            results[cur] = {
+              id: t.id || `sub_${cur + 1}`,
+              role: t.role || 'Muse Worker',
+              ok: true,
+              account: out.accountName,
+              text: out.text,
+              elapsedMs: out.elapsedMs,
+            };
+            succeeded += 1;
+          } catch (err) {
+            results[cur] = {
+              id: t.id || `sub_${cur + 1}`,
+              role: t.role || 'Muse Worker',
+              ok: false,
+              error: err?.message || String(err),
+            };
+            failed += 1;
+          }
+        }
+      })
+    );
+    return { ok: true, total: list.length, succeeded, failed, results };
+  }
 }
 
 module.exports = { MuseEngine };

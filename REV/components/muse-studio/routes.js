@@ -546,6 +546,71 @@ function getMuseComponentVersion() {
         sendJson(res, out.ok ? 200 : 400, out);
         return true;
       }
+      // ---- muse2api OpenAI-compatible Sub-Agent Gateway (/api/muse/v1/*) & Orchestrator ----
+      if (req.method === 'GET' && pathname === '/api/muse/v1/models') {
+        const nowSec = Math.floor(Date.now() / 1000);
+        sendJson(res, 200, {
+          object: 'list',
+          data: [
+            { id: 'muse-subagent', object: 'model', created: nowSec, owned_by: 'muse-studio' },
+            { id: 'muse-chat', object: 'model', created: nowSec, owned_by: 'muse-studio' },
+          ],
+        });
+        return true;
+      }
+      if (req.method === 'POST' && pathname === '/api/muse/v1/chat/completions') {
+        const body = await readJsonBody(req);
+        const msgs = Array.isArray(body.messages) ? body.messages : [];
+        const prompt = msgs.length
+          ? msgs.map((m) => `${m.role === 'system' ? '[System] ' : (m.role === 'assistant' ? '[Assistant] ' : '')}${typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '')}`).join('\n\n')
+          : String(body.prompt || '');
+        const model = String(body.model || 'muse-subagent');
+        const out = await engine.runChat({ prompt, model, timeoutSec: Number(body.timeoutSec) || 120 });
+        const created = Math.floor(Date.now() / 1000);
+        const id = `chatcmpl-muse-${created}-${Math.random().toString(16).slice(2, 8)}`;
+        if (body.stream) {
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-cache',
+            Connection: 'keep-alive',
+          });
+          const chunk = {
+            id, object: 'chat.completion.chunk', created, model,
+            choices: [{ index: 0, delta: { role: 'assistant', content: out.text }, finish_reason: null }],
+          };
+          const done = {
+            id, object: 'chat.completion.chunk', created, model,
+            choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+          };
+          res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+          res.write(`data: ${JSON.stringify(done)}\n\n`);
+          res.write('data: [DONE]\n\n');
+          res.end();
+          return true;
+        }
+        sendJson(res, 200, {
+          id,
+          object: 'chat.completion',
+          created,
+          model,
+          muse_account: out.accountName,
+          elapsed_ms: out.elapsedMs,
+          choices: [{ index: 0, message: { role: 'assistant', content: out.text }, finish_reason: 'stop' }],
+        });
+        return true;
+      }
+      if (req.method === 'POST' && pathname === '/api/muse/subagent/delegate') {
+        const body = await readJsonBody(req);
+        const out = await engine.delegateSubagents({
+          tasks: body.tasks || [],
+          maxConcurrency: Number(body.maxConcurrency) || 3,
+          timeoutSec: Number(body.timeoutSec) || 120,
+          model: String(body.model || 'muse-subagent'),
+        });
+        sendJson(res, 200, out);
+        return true;
+      }
+
       if (req.method === 'GET' && pathname === '/api/muse/supabase/status') {
         sendJson(res, 200, { ok: true, ...engine.supabase.getStatus() });
         return true;
