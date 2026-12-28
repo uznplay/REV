@@ -920,6 +920,7 @@ ipcMain.handle('youtube:clear-logs', () => (youtubeUploader ? youtubeUploader.cl
 
 app.on('before-quit', () => {
   isQuitting = true;
+  global.__revIsQuitting = true;
   if (tray && !tray.isDestroyed()) {
     tray.destroy();
     tray = null;
@@ -933,6 +934,20 @@ app.on('before-quit', () => {
       omniRouteManager.stop().catch(() => {});
     }
   }
+  // Force-close all secondary/offscreen BrowserWindows (e.g. Muse slot windows whose close handler hides them)
+  try {
+    for (const w of BrowserWindow.getAllWindows()) {
+      if (w && !w.isDestroyed()) {
+        w.__forceClose = true;
+        w.destroy();
+      }
+    }
+  } catch {}
+  // Guaranteed exit safety net so keep-alive sockets or background timers never leave zombie REV 2.exe processes
+  const exitTimer = setTimeout(() => {
+    try { app.exit(0); } catch { process.exit(0); }
+  }, 600);
+  if (exitTimer.unref) exitTimer.unref();
 });
 
 app.whenReady().then(createMainWindow).catch((err) => {

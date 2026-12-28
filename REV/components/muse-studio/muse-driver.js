@@ -211,8 +211,9 @@ class MuseBrowserDriver {
       try { win.setSkipTaskbar(true); win.showInactive(); } catch {}
     }
     // Pressing X hides the slot window back to background instead of destroying the live BrowserWindow!
+    // Always allow close when the app itself is quitting so REV 2 never leaves zombie processes.
     win.on('close', (e) => {
-      if (!win.__forceClose) {
+      if (!win.__forceClose && !global.__revIsQuitting) {
         e.preventDefault();
         try {
           win.setPosition(-3200, -3200);
