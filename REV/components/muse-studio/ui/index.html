@@ -1032,13 +1032,17 @@ function renderAll() {
   }
   $('#quickVis').value = d.settings.browser_visibility || 'offscreen';
 
-  $('#projectSelect').innerHTML = d.projects.map((p) =>
-    `<option value="${p.id}" ${p.id === d.activeProjectId ? 'selected' : ''}>${esc(p.name)} (${p.stats.done}/${p.stats.total})</option>`
-  ).join('');
+  $('#projectSelect').innerHTML = d.projects.map((p) => {
+    const isRun = (p.stats?.running || 0) > 0;
+    const prefix = isRun ? '✅ ' : '';
+    const runInfo = isRun ? ` · ${p.stats.running} chạy` : '';
+    return `<option value="${p.id}" ${p.id === d.activeProjectId ? 'selected' : ''}>${prefix}${esc(p.name)} (${p.stats.done}/${p.stats.total}${runInfo})</option>`;
+  }).join('');
   const curLibProj = $('#libProject').value;
-  $('#libProject').innerHTML = `<option value="">Tất cả dự án</option>` + d.projects.map((p) =>
-    `<option value="${p.id}" ${String(p.id) === curLibProj ? 'selected' : ''}>${esc(p.name)}</option>`
-  ).join('');
+  $('#libProject').innerHTML = `<option value="">Tất cả dự án</option>` + d.projects.map((p) => {
+    const isRun = (p.stats?.running || 0) > 0;
+    return `<option value="${p.id}" ${String(p.id) === curLibProj ? 'selected' : ''}>${isRun ? '✅ ' : ''}${esc(p.name)}</option>`;
+  }).join('');
 
   const ratios = d.ratios || ['16:9','9:16','1:1','4:3','3:4'];
   $('#ratioChips').innerHTML = ratios.map((r) => `<button class="chip ${r===S.ratio?'on':''}" data-r="${r}">${r}</button>`).join('');
