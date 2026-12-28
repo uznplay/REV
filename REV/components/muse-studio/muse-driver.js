@@ -38,6 +38,8 @@ const {
   summarizeSubscription,
 } = require('./muse-logic');
 
+const BAD_MEDIA_URL_RE = /avatar|profile_pic|mascot|idle|emoji|icon|hatch[-_]avatar|static\/media|_next\/static|hero-platforms|muse\.ai\/images\//i;
+
 function getElectron() {
   try {
     return require('electron');
@@ -236,7 +238,7 @@ class MuseBrowserDriver {
           if (!details || !details.webContentsId) return;
           if (details.statusCode < 200 || details.statusCode >= 400) return;
           const u = String(details.url || '');
-          if (!u || /avatar|mascot|idle|emoji|icon|hatch[-_]avatar|static\/media/i.test(u)) return;
+          if (!u || BAD_MEDIA_URL_RE.test(u)) return;
           const ct = String(details.responseHeaders?.['content-type'] || details.responseHeaders?.['Content-Type'] || '').toLowerCase();
           const len = Number(details.responseHeaders?.['content-length'] || details.responseHeaders?.['Content-Length'] || 0);
           const isVideo = ct.includes('video/mp4') || ct.includes('video/webm') || /\.mp4(\?|$)/i.test(u);
@@ -1734,7 +1736,12 @@ class MuseBrowserDriver {
         const inChatColumn = (el) => {
           if (!el) return false;
           if (statusPanel && statusPanel.contains(el)) return false;
-          if (el.closest('[role="dialog"]')) return true;
+          const dlg = el.closest('[role="dialog"]');
+          if (dlg) {
+            // Never pick images/videos from promo/welcome/announcement modals!
+            if (dlg.querySelector('[data-testid="connector-announcement-row"]')) return false;
+            return true;
+          }
           // Exclude user-sent message bubbles so uploaded reference images are NEVER mistaken for generated outputs
           if (el.closest('[data-message-author-role="user"], [data-testid*="user-message" i]')) return false;
           const r = el.getBoundingClientRect();
@@ -1746,6 +1753,7 @@ class MuseBrowserDriver {
           return true;
         };
 
+        const badMediaRe = ${BAD_MEDIA_URL_RE};
         const imgs = [...document.querySelectorAll(${JSON.stringify(selectors.mediaImg)})]
           .filter((el) => {
             if (!inChatColumn(el)) return false;
@@ -1753,7 +1761,7 @@ class MuseBrowserDriver {
             const h = el.naturalHeight || el.height || 0;
             if (Math.max(w, h) < 280) return false;
             const src = el.currentSrc || el.src || '';
-            if (!src || /avatar|profile_pic|emoji|icon/i.test(src)) return false;
+            if (!src || badMediaRe.test(src)) return false;
             return true;
           })
           .sort((a, b) => ((b.naturalWidth || b.width || 0) * (b.naturalHeight || b.height || 0)) - ((a.naturalWidth || a.width || 0) * (a.naturalHeight || a.height || 0)))
@@ -2205,8 +2213,9 @@ class MuseBrowserDriver {
       };
       const isFreshUrl = (u) => {
         if (!u) return false;
+        if (BAD_MEDIA_URL_RE.test(String(u))) return false;
         if (seenImgs.has(u) || seenVids.has(u)) return false;
-        if (wantVideo && accSeenKeys.has(normMediaKey(u))) return false;
+        if (accSeenKeys.has(normMediaKey(u))) return false;
         return true;
       };
 
@@ -2280,7 +2289,7 @@ class MuseBrowserDriver {
         const snap = await this._snapshotMedia(win, selectors);
         let candidates = wantVideo
           ? snap.vids.filter((u) => isFreshUrl(u))
-          : snap.imgs.filter((u) => !seenImgs.has(u));
+          : snap.imgs.filter((u) => isFreshUrl(u));
 
         // ONLY treat reply text as a new completed video if the text ACTUALLY changed after sending our prompt!
         // Prevents re-clicking an OLD video thumbnail card when side-chat switching stays on a prior chat.
@@ -2305,7 +2314,7 @@ class MuseBrowserDriver {
           if (netBucket) {
             const netHits = wantVideo
               ? netBucket.vids.filter((u) => isFreshUrl(u))
-              : netBucket.imgs.filter((u) => !seenImgs.has(u));
+              : netBucket.imgs.filter((u) => isFreshUrl(u));
             if (netHits.length > 0) {
               candidates = netHits;
             }
@@ -2317,16 +2326,18 @@ class MuseBrowserDriver {
           const finalSnap = await this._snapshotMedia(win, selectors);
           const allNew = wantVideo
             ? finalSnap.vids.filter((u) => isFreshUrl(u))
-            : finalSnap.imgs.filter((u) => !seenImgs.has(u));
+            : finalSnap.imgs.filter((u) => isFreshUrl(u));
           let resolved = [...candidates, ...allNew];
           if (!wantVideo && resolved.length > 0) {
             resolved = await this._extractFullResImage(win, selectors, resolved, seenImgs);
+            resolved = resolved.filter((u) => isFreshUrl(u));
           }
           for (const u of resolved) {
             if (!foundUrls.includes(u)) foundUrls.push(u);
           }
-          if (wantVideo && foundUrls.length > 0) {
-            // Check duplicate URL/file hash right at download time below using actual saved file SHA-256
+          if (!foundUrls.length) {
+            await sleep(1500);
+            continue;
           }
           onProgress?.(82, `Đã nhận ${foundUrls.length}/${maxItems} ${wantVideo ? 'video' : 'ảnh'}…`);
           break;
@@ -2452,15 +2463,13 @@ class MuseBrowserDriver {
         const outPath = uniqueOutputPath(outDir, `${task.name}${suffix}`, finalExt);
         const saved = await this._downloadMedia(win, foundUrls[i], outPath);
         const fileSha = crypto.createHash('sha256').update(fs.readFileSync(saved.path)).digest('hex');
-        if (wantVideo && accSeenHashes.has(fileSha)) {
+        if (accSeenHashes.has(fileSha)) {
           try { fs.unlinkSync(saved.path); } catch {}
           accSeenKeys.add(normMediaKey(foundUrls[i]));
-          throw new Error(`Phát hiện video tải về trùng SHA-256 (${fileSha.slice(0, 10)}) với video cũ trên tài khoản này — hủy file trùng để thử lại.`);
+          throw new Error(`Phát hiện ${wantVideo ? 'video' : 'ảnh'} tải về trùng SHA-256 (${fileSha.slice(0, 10)}) với file cũ trên tài khoản này — hủy file trùng để thử lại.`);
         }
-        if (wantVideo) {
-          accSeenHashes.add(fileSha);
-          accSeenKeys.add(normMediaKey(foundUrls[i]));
-        }
+        accSeenHashes.add(fileSha);
+        accSeenKeys.add(normMediaKey(foundUrls[i]));
         outputs.push({
           path: saved.path,
           bytes: saved.bytes,
