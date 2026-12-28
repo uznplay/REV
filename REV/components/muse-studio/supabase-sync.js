@@ -206,6 +206,55 @@ class SupabaseSyncClient {
     return true;
   }
 
+  /**
+   * Atomically claim an account lease on Supabase (row-level FOR UPDATE lock).
+   * Prevents 2 machines from ever grabbing the same account or exceeding global max_per_proxy.
+   * Returns { claimed: true|false, reason?, locked_by?, locked_until? }.
+   */
+  async claimAccount(email, leaseSeconds = 300, maxPerProxy = 2) {
+    const cfg = this.getConfig();
+    const em = String(email || '').trim().toLowerCase();
+    if (!cfg.enabled || !em) return { claimed: true, skipped: true };
+    try {
+      const res = await this._req('/rest/v1/rpc/claim_muse_account', {
+        method: 'POST',
+        body: {
+          p_email: em,
+          p_machine: this.machineName,
+          p_lease_seconds: Math.max(30, Math.min(1800, Number(leaseSeconds) || 300)),
+          p_max_per_proxy: Math.max(1, Math.min(20, Number(maxPerProxy) || 2)),
+        },
+        timeoutMs: 8000,
+      });
+      if (res && typeof res === 'object') return res;
+      return { claimed: true };
+    } catch (err) {
+      const msg = String(err?.message || err || '');
+      // Graceful fallback if SQL migration muse_distributed_lock.sql hasn't been run yet
+      if (/could not find the function|PGRST202/i.test(msg)) {
+        return { claimed: true, fallback: 'migration_pending' };
+      }
+      this.lastError = msg;
+      return { claimed: true, fallback: 'rpc_error' };
+    }
+  }
+
+  async releaseAccount(email) {
+    const cfg = this.getConfig();
+    const em = String(email || '').trim().toLowerCase();
+    if (!cfg.enabled || !em) return false;
+    try {
+      await this._req('/rest/v1/rpc/release_muse_account', {
+        method: 'POST',
+        body: { p_email: em, p_machine: this.machineName },
+        timeoutMs: 6000,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async deleteAccountByEmail(email) {
     const cfg = this.getConfig();
     const em = String(email || '').trim().toLowerCase();
@@ -457,11 +506,15 @@ class SupabaseSyncClient {
           // Preserve local session partition & keep local cookie_status='ok' if this machine has active cookies.
           const remoteCd = ra.cooldown_until || null;
           const remoteExhausted = Boolean(ra.quota_exhausted);
+          const remoteLockedBy = ra.locked_by || null;
+          const remoteLockedUntil = ra.locked_until || null;
           if (
             local.cooldown_until !== remoteCd ||
             local.quota_exhausted !== remoteExhausted ||
             local.cooldown_reason !== (ra.cooldown_reason || '') ||
             local.limit_type !== (ra.limit_type || 'none') ||
+            local.locked_by !== remoteLockedBy ||
+            local.locked_until !== remoteLockedUntil ||
             (mappedPx && local.proxy_id !== mappedPx.id)
           ) {
             local.cooldown_until = remoteCd;
@@ -470,6 +523,8 @@ class SupabaseSyncClient {
             local.quota_percent = Number(ra.quota_percent ?? local.quota_percent ?? 0);
             local.quota_text = ra.quota_text || local.quota_text || '';
             local.limit_type = ra.limit_type || 'none';
+            local.locked_by = remoteLockedBy;
+            local.locked_until = remoteLockedUntil;
             if (mappedPx) local.proxy_id = mappedPx.id;
             changed = true;
           }

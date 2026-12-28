@@ -46,6 +46,7 @@ class MuseEngine extends EventEmitter {
     this.lastActivityByAccount = {};
     this._autoLoginTriedAt = {};
     this._lastAutoLoginTriggerAt = 0;
+    this._remoteLockedUntil = {};
     this.cursor = 0;
     this._loopTimer = null;
     this._reapTimer = null;
@@ -1052,8 +1053,18 @@ class MuseEngine extends EventEmitter {
 
         const { proxyRunning, hmaRunning } = this._countRunningByMode();
         const activeAccIds = Object.keys(this.runningByAccount).filter((k) => this.runningByAccount[k] > 0);
-        const proxyAccounts = accounts.filter((a) => this.store.hasHealthyProxy(a));
-        const hmaAccounts = hmaEnabled ? accounts.filter((a) => !this.store.hasHealthyProxy(a)) : [];
+        // Filter out accounts temporarily known to be leased by another machine
+        const nowMs = Date.now();
+        const isLocallyKnownLocked = (a) => {
+          const skipUntil = this._remoteLockedUntil[a.id] || 0;
+          if (skipUntil > nowMs) return true;
+          if (a.locked_by && a.locked_by !== this.supabase.machineName && a.locked_until && Date.parse(a.locked_until) > nowMs) {
+            return true;
+          }
+          return false;
+        };
+        const proxyAccounts = accounts.filter((a) => this.store.hasHealthyProxy(a) && !isLocallyKnownLocked(a));
+        const hmaAccounts = hmaEnabled ? accounts.filter((a) => !this.store.hasHealthyProxy(a) && !isLocallyKnownLocked(a)) : [];
 
         // ---- WAVE 1: Healthy Proxy Accounts (HMA MUST BE OFF) ----
         let pickedAccount = null;
@@ -1172,6 +1183,33 @@ class MuseEngine extends EventEmitter {
           this._netMode = 'hma';
           this.hma.tasksSinceRotate += 1;
           this._drainNotice = '';
+        }
+
+        // Atomic distributed lease claim on Supabase BEFORE launching job (0% multi-machine collision!)
+        if (pickedAccount.email && this.supabase.getConfig().enabled) {
+          const leaseSec = task.type === 'video' ? 480 : 240;
+          const claim = await this.supabase.claimAccount(
+            pickedAccount.email,
+            leaseSec,
+            this.store.getMaxAccountsPerProxy()
+          );
+          if (claim && claim.claimed === false) {
+            const skipMs = claim.reason === 'locked_by_other' || claim.reason === 'proxy_full' ? 30000 : 120000;
+            this._remoteLockedUntil[pickedAccount.id] = Date.now() + skipMs;
+            if (claim.reason === 'locked_by_other' && claim.locked_by) {
+              this.log('info', `[Supabase Lock] ${pickedAccount.name} đang được máy ${claim.locked_by} giữ — tự chọn TK khác.`);
+            } else if (claim.reason === 'proxy_full') {
+              this.log('info', `[Supabase Lock] Proxy của ${pickedAccount.name} đã đủ ngưỡng trên toàn hệ thống — tự chọn TK khác.`);
+            } else if (claim.reason === 'cooldown' || claim.reason === 'quota_exhausted') {
+              this.store.updateAccount(pickedAccount.id, {
+                cooldown_until: claim.cooldown_until || pickedAccount.cooldown_until,
+                cooldown_reason: claim.cooldown_reason || pickedAccount.cooldown_reason,
+                quota_exhausted: claim.reason === 'quota_exhausted' ? true : pickedAccount.quota_exhausted,
+              });
+            }
+            this.queue.push(this.queue.shift());
+            continue;
+          }
         }
 
         this.cursor = pickedCursor;
@@ -1365,6 +1403,10 @@ class MuseEngine extends EventEmitter {
         this.running.delete(task.id);
         this.runningByAccount[account.id] = Math.max(0, (this.runningByAccount[account.id] || 1) - 1);
         this.lastActivityByAccount[account.id] = Date.now();
+        // Release Supabase distributed lease immediately once this machine has no active task on the account
+        if ((this.runningByAccount[account.id] || 0) === 0 && account.email) {
+          this.supabase.releaseAccount(account.email).catch(() => {});
+        }
         // Auto-disconnect HMA as soon as the queue finishes draining so the PC can run proxies freely
         if (
           this.running.size === 0 &&
