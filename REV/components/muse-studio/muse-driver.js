@@ -178,8 +178,8 @@ class MuseBrowserDriver {
 
     const isOffscreen = vis === 'offscreen' && !held;
     const winOpts = {
-      width: 1280,
-      height: 860,
+      width: isOffscreen ? 1024 : 1280,
+      height: isOffscreen ? 680 : 860,
       show: vis === 'visible' || held,
       frame: true,
       minimizable: true,
@@ -193,6 +193,8 @@ class MuseBrowserDriver {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
+        spellcheck: false,
+        enableWebSQL: false,
         backgroundThrottling: false,
       },
     };
@@ -227,8 +229,18 @@ class MuseBrowserDriver {
       ses.__museSlimFilterAttached = true;
       try {
         ses.webRequest.onBeforeRequest(
-          { urls: ['*://*/*.woff*', '*://*/*.ttf*', '*://*/tr/*', '*://*/logging*', '*://*/telemetry*'] },
-          (_details, cb) => cb({ cancel: true })
+          { urls: ['*://*/*'] },
+          (details, cb) => {
+            const u = String(details.url || '');
+            const rt = String(details.resourceType || '');
+            if (rt === 'font' || /\.(?:woff2?|ttf)(?:\?|$)/i.test(u) || /\/(?:tr|logging|telemetry)(?:\/|\?|$)/i.test(u)) {
+              return cb({ cancel: true });
+            }
+            if (ses.__museSlimLogin && (rt === 'image' || rt === 'media')) {
+              return cb({ cancel: true });
+            }
+            return cb({});
+          }
         );
       } catch { /* ignore */ }
     }
@@ -448,7 +460,7 @@ class MuseBrowserDriver {
     }
   }
 
-  reapIdle(closeIdleMinutes = 10) {
+  reapIdle(closeIdleMinutes = 5) {
     const mins = Number(closeIdleMinutes) || 0;
     if (mins <= 0) return 0;
     const cutoff = Date.now() - mins * 60 * 1000;
@@ -843,6 +855,10 @@ class MuseBrowserDriver {
     const useVisible = typeof visible === 'boolean' ? visible : (settings.browser_visibility === 'visible');
     let slot = await this.acquireSlot(account, { visible: useVisible, held: false });
     let win = slot.win;
+    const slimSes = win && !win.isDestroyed() ? win.webContents.session : null;
+    if (slimSes && closeAfterLogin && !useVisible) {
+      slimSes.__museSlimLogin = true;
+    }
     let hideOnFinish = false;
     let destroyOnFail = false;
 
@@ -1163,6 +1179,7 @@ class MuseBrowserDriver {
       }
       throw err;
     } finally {
+      if (slimSes) slimSes.__museSlimLogin = false;
       this.releaseSlot(account.id, slot);
       const shouldDestroy = (destroyOnFail || (closeAfterLogin && !hideOnFinish)) && !slot.held;
       if (shouldDestroy && win && !win.isDestroyed()) {
