@@ -43,6 +43,8 @@ class MuseEngine extends EventEmitter {
     this.running = new Map();
     this.runningByAccount = {};
     this.lastActivityByAccount = {};
+    this._autoLoginTriedAt = {};
+    this._lastAutoLoginTriggerAt = 0;
     this.cursor = 0;
     this._loopTimer = null;
     this._reapTimer = null;
@@ -1072,6 +1074,7 @@ class MuseEngine extends EventEmitter {
         }
 
         if (!pickedAccount) {
+          this._maybeAutoLoginOnShortage(accounts, settings, activeAccIds.length, maxAccs);
           this.queue.push(this.queue.shift());
           break;
         }
@@ -1124,6 +1127,61 @@ class MuseEngine extends EventEmitter {
     } finally {
       this._dispatching = false;
     }
+  }
+
+  _maybeAutoLoginOnShortage(accounts, settings, activeCount, maxAccs) {
+    if (settings.auto_login_on_shortage === false) return;
+    if (settings.login_mode === 'manual') return;
+    if (this._batchLogin && this._batchLogin.active) return;
+    if (activeCount >= maxAccs) return;
+    const now = Date.now();
+    if (now - (this._lastAutoLoginTriggerAt || 0) < 15000) return;
+
+    // Only auto-login reserve accounts when there are genuinely NO usable logged-in accounts left
+    // (not just because a healthy logged-in account is resting 25s between tasks!)
+    const hasHealthyLoggedIn = (accounts || []).some((a) => {
+      if (!a || a.enabled === false) return false;
+      if (a.cookie_status !== 'ok') return false;
+      if (a.quota_exhausted) return false;
+      if (a.cooldown_until && Date.parse(a.cooldown_until) > now) return false;
+      return true;
+    });
+    if (hasHealthyLoggedIn) return;
+
+    const retryGapMs = 10 * 60 * 1000;
+    const needCount = Math.min(2, Math.max(1, maxAccs - activeCount));
+    const candidates = (accounts || [])
+      .filter((a) => {
+        if (!a || a.enabled === false) return false;
+        if (a.cookie_status === 'ok') return false;
+        if (a.cookie_status === 'checkpoint') return false;
+        if (!a.email || !a.mailbox_url) return false;
+        if (a.cooldown_until && Date.parse(a.cooldown_until) > now) return false;
+        if (this._autoLoginTriedAt[a.id] && now - this._autoLoginTriedAt[a.id] < retryGapMs) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        const aPx = this.store.hasHealthyProxy(a) ? 0 : 1;
+        const bPx = this.store.hasHealthyProxy(b) ? 0 : 1;
+        return aPx - bPx;
+      })
+      .slice(0, needCount);
+
+    if (!candidates.length) return;
+    this._lastAutoLoginTriggerAt = now;
+    for (const a of candidates) this._autoLoginTriedAt[a.id] = now;
+    const entries = candidates.map((a) => ({
+      accountId: a.id,
+      email: a.email,
+      mailbox_url: a.mailbox_url,
+    }));
+    this.log(
+      'info',
+      `[Auto Login] Thiếu tài khoản khả dụng — tự động đăng nhập ${candidates.length} tài khoản dự phòng (${candidates.map((a) => a.name).join(', ')}) để chạy tiếp…`
+    );
+    this.startBatchLogin(entries, { concurrency: 1 }).catch((err) => {
+      this.log('warn', `[Auto Login] Không thể tự khởi động Batch Login: ${err?.message || err}`);
+    });
   }
 
   _startJob(task, account, netMode = 'proxy') {
