@@ -589,6 +589,7 @@ class MuseEngine extends EventEmitter {
             if (res.ok) {
               // Seed anti-rapid-fire cooldown right after login so the engine NEVER fires a video prompt 0.2s after OTP login!
               this.lastActivityByAccount[acc.id] = Date.now();
+              this.store.updateAccount(acc.id, { cooldown_reason: '', note: '' });
               item.status = 'done';
               item.step = res.alreadyLoggedIn ? 'Đã đăng nhập sẵn' : 'Thành công';
               this._batchLogin.succeeded += 1;
@@ -596,12 +597,14 @@ class MuseEngine extends EventEmitter {
               item.status = res.needsManual ? 'manual' : 'error';
               item.error = res.error || 'Thất bại';
               item.step = item.error;
+              this.store.updateAccount(acc.id, { note: `Login lỗi: ${String(item.error).slice(0, 120)}` });
               this._batchLogin.failed += 1;
             }
           } catch (err) {
             item.status = 'error';
             item.error = err?.message || String(err);
             item.step = item.error;
+            this.store.updateAccount(acc.id, { note: `Login lỗi: ${String(item.error).slice(0, 120)}` });
             this._batchLogin.failed += 1;
             this.log('error', `[${item.email}] Batch Login lỗi: ${item.error}`);
           } finally {
@@ -713,6 +716,7 @@ class MuseEngine extends EventEmitter {
     return {
       summary: this.getSummary(),
       pendingResumeCount: (this._pendingResumeIds || []).length,
+      batchLogin: this.getBatchLoginStatus(),
       hma: this.getHmaSummary(),
       projects,
       activeProjectId,

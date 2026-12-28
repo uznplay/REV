@@ -1165,7 +1165,19 @@ function renderAll() {
         </select>
         ${pxBrokenFallback ? `<div style="font-size:10.5px;color:#b45309;margin-top:2px">Proxy lỗi → HMA CA</div>` : ''}
       </td>
-      <td><span class="st st-${esc(a.cookie_status)}">${esc(a.cookie_status)} (${a.cookie_count||0})</span></td>
+      <td>
+        ${(() => {
+          const blItem = (d.batchLogin?.items || []).find((x) => x.accountId === a.id);
+          if (blItem && blItem.status === 'running') {
+            return `<span class="st st-running">Đang login…</span><div class="muted" style="font-size:10.5px;margin-top:2px;max-width:160px;white-space:normal">${esc(blItem.step || '')}</div>`;
+          }
+          if (blItem && blItem.status === 'error') {
+            return `<span class="st st-error">Lỗi login</span><div style="font-size:10.5px;color:#b91c1c;margin-top:2px;max-width:160px;white-space:normal">${esc((blItem.error || '').slice(0, 70))}</div>`;
+          }
+          const noteHtml = a.note ? `<div class="muted" style="font-size:10.5px;margin-top:2px;max-width:160px;white-space:normal">${esc(a.note.slice(0, 70))}</div>` : '';
+          return `<span class="st st-${esc(a.cookie_status)}">${esc(a.cookie_status)} (${a.cookie_count||0})</span>${noteHtml}`;
+        })()}
+      </td>
       <td>
         <div class="quota-wrap" title="${esc(a.cooldown_reason || a.quota_text || '')}">
           <div class="quota-head">
