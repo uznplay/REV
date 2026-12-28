@@ -184,7 +184,8 @@ end;
 $$;
 
 -- 5. Refresh live view to expose real-time lock status
-create or replace view public.muse_accounts_live as
+drop view if exists public.muse_accounts_live;
+create view public.muse_accounts_live as
 select
   id,
   email,
