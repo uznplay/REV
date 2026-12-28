@@ -1864,7 +1864,7 @@ class MuseBrowserDriver {
     await sleep(500);
   }
 
-  async _snapshotMedia(win, selectors, anchorTaskId = null) {
+  async _snapshotMedia(win, selectors, anchorTaskId = null, promptNeedle = '') {
     return this._eval(
       win,
       `(() => {
@@ -1875,7 +1875,24 @@ class MuseBrowserDriver {
         const statusClose = document.querySelector('[data-testid="hatch-status-panel-close"]');
         const statusPanel = statusClose ? (statusClose.closest('aside, section, [role="complementary"]') || statusClose.parentElement?.parentElement?.parentElement) : null;
         const anchorId = ${JSON.stringify(anchorTaskId ? String(anchorTaskId) : '')};
-        const anchorEl = anchorId ? document.querySelector('[data-rev-anchor="' + anchorId + '"]') : null;
+        const needle = ${JSON.stringify(String(promptNeedle || '').trim().slice(0, 32).toLowerCase())};
+        let anchorEl = anchorId ? document.querySelector('[data-rev-anchor="' + anchorId + '"]') : null;
+        // Re-acquire anchor if React remounted the user prompt bubble after "Vẫn đang gửi"!
+        if (anchorId && !anchorEl && needle) {
+          const matched = [...document.querySelectorAll('div, p, span')].filter((el) => {
+            if (el.children.length > 2) return false;
+            if (statusPanel && statusPanel.contains(el)) return false;
+            const r = el.getBoundingClientRect();
+            if (r.width === 0 && r.height === 0) return false;
+            if (compRect && compRect.width > 100 && (r.left > compRect.right + 20 || r.right < compRect.left - 20)) return false;
+            const txt = String(el.innerText || '').trim().toLowerCase();
+            return txt.length >= needle.length && txt.includes(needle);
+          });
+          if (matched.length) {
+            anchorEl = matched[matched.length - 1];
+            anchorEl.setAttribute('data-rev-anchor', anchorId);
+          }
+        }
 
         const isAfterAnchor = (el) => {
           if (!el) return false;
@@ -2537,7 +2554,7 @@ class MuseBrowserDriver {
           }
         }
 
-        const snap = await this._snapshotMedia(win, selectors, task.id);
+        const snap = await this._snapshotMedia(win, selectors, task.id, promptNeedle);
         let candidates = wantVideo
           ? snap.vids.filter((u) => isFreshUrl(u))
           : snap.imgs.filter((u) => isFreshUrl(u));
@@ -2579,7 +2596,7 @@ class MuseBrowserDriver {
 
         if (candidates.length > 0) {
           await this._waitIdle(win, selectors, 15000);
-          const finalSnap = await this._snapshotMedia(win, selectors, task.id);
+          const finalSnap = await this._snapshotMedia(win, selectors, task.id, promptNeedle);
           const allNew = wantVideo
             ? finalSnap.vids.filter((u) => isFreshUrl(u))
             : finalSnap.imgs.filter((u) => isFreshUrl(u));
@@ -2616,11 +2633,12 @@ class MuseBrowserDriver {
         // 0.5) Immediate limit/restriction check on ALL text strictly AFTER this task's prompt bubble
         // (catches Vietnamese upgrade cards & English 7-day limit messages WITHOUT waiting for stableTextPolls or !isGenerating!)
         const postTxt = String(snap.postAnchorText || '').trim();
-        if (postTxt) {
-          const pKind = classifyReply(postTxt);
+        const immediateCandidate = postTxt || (String(snap.lastText || '').trim() !== String(preSendSnap.lastText || '').trim() ? String(snap.lastText || '').trim() : '');
+        if (immediateCandidate) {
+          const pKind = classifyReply(immediateCandidate);
           if (pKind === 'quota' || pKind === 'daily_limit' || pKind === 'weekly_limit') {
-            this.store.updateTask(task.id, { last_reply: postTxt.slice(0, 600) });
-            this._throwQuotaOrLimit(account, pKind, postTxt);
+            this.store.updateTask(task.id, { last_reply: immediateCandidate.slice(0, 600) });
+            this._throwQuotaOrLimit(account, pKind, immediateCandidate);
           }
           if (pKind === 'unsupported') {
             const freshAcc = this.store.getAccount(account.id) || account;
@@ -2635,10 +2653,10 @@ class MuseBrowserDriver {
             });
             this.log(
               'warn',
-              `[${account.name}] ${task.name}: Muse báo hạn chế/không hỗ trợ (${postTxt.slice(0, 120)}) → ${keepPrev ? `giữ nguyên mốc mở khóa cũ (${until.toLocaleDateString('vi-VN')})` : 'tạm nghỉ 7 ngày'}, đóng cửa sổ & chuyển TK khác`
+              `[${account.name}] ${task.name}: Muse báo hạn chế/không hỗ trợ (${immediateCandidate.slice(0, 120)}) → ${keepPrev ? `giữ nguyên mốc mở khóa cũ (${until.toLocaleDateString('vi-VN')})` : 'tạm nghỉ 7 ngày'}, đóng cửa sổ & chuyển TK khác`
             );
             this.closeAccount(account.id);
-            const err = new Error(`Muse không hỗ trợ tính năng này trên tài khoản hiện tại: ${postTxt.slice(0, 160)}`);
+            const err = new Error(`Muse không hỗ trợ tính năng này trên tài khoản hiện tại: ${immediateCandidate.slice(0, 160)}`);
             err.code = 'UNSUPPORTED';
             err.failover = true;
             throw err;
