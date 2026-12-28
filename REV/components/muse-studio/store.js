@@ -163,7 +163,9 @@ class MuseStore {
   }
 
   createProject(name) {
-    this.data.seq.project += 1;
+    const maxProjId = this.data.projects.reduce((m, x) => Math.max(m, Number(x.id) || 0), 0);
+    const maxTaskProjId = this.data.tasks.reduce((m, t) => Math.max(m, Number(t.project_id) || 0), 0);
+    this.data.seq.project = Math.max(Number(this.data.seq.project) || 0, maxProjId, maxTaskProjId) + 1;
     const p = {
       id: this.data.seq.project,
       name: String(name || `Dự án ${this.data.seq.project}`).trim(),
