@@ -73,6 +73,7 @@
     box-shadow: 0 1px 2px rgba(234,88,12,.25);
   }
   .brand-name { font-size: 14px; font-weight: 700; color: var(--text); letter-spacing: -.01em; }
+  .brand-ver { font-size: 10px; font-weight: 600; color: var(--muted); background: #eef0f3; border-radius: 5px; padding: 1px 6px; margin-left: auto; }
 
   .nav-group { display: flex; flex-direction: column; gap: 2px; }
   .nav-label {
@@ -328,6 +329,7 @@
     <div class="brand">
       <div class="brand-mark">M</div>
       <div class="brand-name">Muse Studio</div>
+      <span class="brand-ver" id="museVersionBadge">v--</span>
     </div>
 
     <nav class="nav-group">
@@ -1010,6 +1012,7 @@ function renderAll() {
   $('#statAccs').textContent = d.summary.activeAccounts;
   $('#navAccCount').textContent = d.accounts.length;
   $('#navProxyCount').textContent = d.proxies.length;
+  if (d.museVersion) $('#museVersionBadge').textContent = 'v' + d.museVersion;
   $('#quickVis').value = d.settings.browser_visibility || 'offscreen';
 
   $('#projectSelect').innerHTML = d.projects.map((p) =>

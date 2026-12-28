@@ -100,10 +100,19 @@ function createMuseRoutes({ store, engine }) {
         return true;
       }
 
+function getMuseComponentVersion() {
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, 'component.json'), 'utf8'));
+    return String(manifest?.version || '');
+  } catch {
+    return '';
+  }
+}
+
       // Full state snapshot
       if (req.method === 'GET' && pathname === '/api/muse/state') {
         const pid = Number(parsedUrl?.searchParams?.get('projectId') || 0) || undefined;
-        sendJson(res, 200, { ok: true, ratios: DEFAULT_RATIOS, ...engine.getFullState(pid) });
+        sendJson(res, 200, { ok: true, museVersion: getMuseComponentVersion(), ratios: DEFAULT_RATIOS, ...engine.getFullState(pid) });
         return true;
       }
 
