@@ -23,6 +23,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+try { require('dns').setDefaultResultOrder('ipv4first'); } catch {}
 const {
   DEFAULT_APP_URL,
   APPROVE_LABEL_RE,
@@ -231,6 +232,7 @@ class MuseBrowserDriver {
         ses.webRequest.onBeforeRequest(
           { urls: ['*://*/*'] },
           (details, cb) => {
+            if (ses.__museAllowAllRequests) return cb({});
             const u = String(details.url || '');
             const rt = String(details.resourceType || '');
             if (rt === 'font' || /\.(?:woff2?|ttf)(?:\?|$)/i.test(u) || /\/(?:tr|logging|telemetry)(?:\/|\?|$)/i.test(u)) {
@@ -848,16 +850,22 @@ class MuseBrowserDriver {
    * Auto-login one account using email + mailbox OTP code polling.
    * Stops and reveals the window if CAPTCHA/human verification appears (never bypasses it).
    */
-  async autoLoginWithMailbox(account, { isAborted, onStep, visible, closeAfterLogin = false } = {}) {
+  async autoLoginWithMailbox(account, { isAborted, onStep, visible, closeAfterLogin = false, mode = 'login', allowAllRequests = false } = {}) {
     if (!account.email) throw new Error('Tài khoản chưa có email.');
     const settings = this.store.getSettings();
     const selectors = loadSelectors(settings.selectors);
+    const isRegMode = mode === 'register';
     const useVisible = typeof visible === 'boolean' ? visible : (settings.browser_visibility === 'visible');
     let slot = await this.acquireSlot(account, { visible: useVisible, held: false });
     let win = slot.win;
     const slimSes = win && !win.isDestroyed() ? win.webContents.session : null;
-    if (slimSes && closeAfterLogin && !useVisible) {
-      slimSes.__museSlimLogin = true;
+    if (slimSes) {
+      if (isRegMode || allowAllRequests) {
+        slimSes.__museAllowAllRequests = true;
+        slimSes.__museSlimLogin = false;
+      } else if (closeAfterLogin && !useVisible) {
+        slimSes.__museSlimLogin = true;
+      }
     }
     let hideOnFinish = false;
     let destroyOnFail = false;
@@ -1136,9 +1144,11 @@ class MuseBrowserDriver {
       win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
       win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
 
-      // Wait up to 35s for Muse composer to appear
-      onStep?.('Đang chờ đăng nhập hoàn tất…');
-      const doneBy = Date.now() + 35000;
+      // Wait up to 45s for registration DOB / onboarding / Muse composer to appear
+      onStep?.(isRegMode ? 'Đang hoàn tất đăng ký tài khoản…' : 'Đang chờ đăng nhập hoàn tất…');
+      const doneBy = Date.now() + 45000;
+      let dobSubmitted = false;
+      let onboardingClicks = 0;
       while (Date.now() < doneBy) {
         if (isAborted?.()) throw new Error('Đã dừng bởi người dùng');
         await sleep(2000);
@@ -1148,26 +1158,100 @@ class MuseBrowserDriver {
           return { ok: false, needsManual: true, error: 'Cần xác minh CAPTCHA thủ công' };
         }
         const cur = win.webContents.getURL();
-        if (isMuseOrigin(cur, settings.app_url) && !isAccountDetour(cur)) {
-          const hasComposer = await this._eval(
+        const pageState = await this._eval(
+          win,
+          `(() => {
+            const bodyTxt = String(document.body?.innerText || '');
+            if (/bạn hiện không thể tạo tài khoản mới|cannot create a new account|registration blocked/i.test(bodyTxt)) {
+              return { state: 'reg_blocked', snippet: bodyTxt.slice(-240) };
+            }
+            if (/xác nhận bạn là người thật|confirm you.?re human|checkpoint/i.test(bodyTxt) || /\\/checkpoints\\//i.test(location.href)) {
+              return { state: 'checkpoint', url: location.href };
+            }
+            const selects = [...document.querySelectorAll('select')];
+            const hasDob = selects.length >= 3 || /ngày sinh của bạn|date of birth|what.?s your birthday|when were you born/i.test(bodyTxt);
+            if (hasDob && selects.length >= 3) {
+              return { state: 'dob_ready', selectCount: selects.length };
+            }
+            const composer = document.querySelector(${JSON.stringify(selectors.composer)});
+            if (composer && composer.offsetParent !== null) {
+              return { state: 'logged_in' };
+            }
+            const btns = [...document.querySelectorAll('button, [role="button"]')].filter((b) => b.offsetParent !== null && !b.disabled);
+            const onbBtn = btns.find((b) => /^(get started|start|accept|agree|continue|next|bắt đầu|đồng ý|chấp nhận|tiếp tục)$/i.test(String(b.innerText || '').trim()));
+            if (onbBtn) return { state: 'onboarding_btn', label: String(onbBtn.innerText || '').trim() };
+            return { state: 'waiting', url: location.href };
+          })()`
+        ).catch(() => ({ state: 'navigating' }));
+
+        if (pageState.state === 'reg_blocked') {
+          this.log('warn', `[${account.name}] Meta chặn tạo tài khoản mới trên proxy hiện tại (registrationBlocked).`);
+          return { ok: false, registrationBlocked: true, error: 'Proxy bị Meta chặn tạo tài khoản mới (registrationBlocked).' };
+        }
+        if (pageState.state === 'checkpoint') {
+          slot.held = true;
+          this._applyVisibility(win, 'visible', true);
+          this.log('warn', `[${account.name}] Gặp Checkpoint xác minh người thật — đã mở cửa sổ để bạn hoàn tất thủ công.`);
+          return { ok: false, needsManual: true, checkpoint: true, error: 'Cần xác minh người thật (Checkpoint) thủ công.' };
+        }
+        if (pageState.state === 'dob_ready' && !dobSubmitted) {
+          dobSubmitted = true;
+          const day = String(1 + Math.floor(Math.random() * 28));
+          const month = String(1 + Math.floor(Math.random() * 12));
+          const year = String(1986 + Math.floor(Math.random() * 15));
+          onStep?.(`Đang điền ngày sinh (${day}/${month}/${year})…`);
+          await this._eval(
             win,
-            `Boolean(document.querySelector(${JSON.stringify(selectors.composer)}))`
-          ).catch(() => false);
-          if (hasComposer) {
-            if (isAborted?.()) return { ok: false, error: 'Đã dừng hoặc quá thời gian.' };
-            const cnt = await this._countMetaCookies(account);
-            if (isAborted?.()) return { ok: false, error: 'Đã dừng hoặc quá thời gian.' };
-            this.store.updateAccount(account.id, {
-              cookie_status: 'ok',
-              cookie_count: cnt,
-              cookie_checked_at: new Date().toISOString(),
-              note: '',
-              cooldown_reason: '',
-            });
-            hideOnFinish = true;
-            this.log('success', `[${account.name}] Auto Batch Login thành công (${account.email}, ${cnt} cookie).`);
-            return { ok: true, count: cnt, code };
-          }
+            `(() => {
+              const selects = [...document.querySelectorAll('select')];
+              const setSel = (sel, val) => {
+                if (!sel) return;
+                const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+                if (setter) setter.call(sel, String(val)); else sel.value = String(val);
+                sel.dispatchEvent(new Event('input', { bubbles: true }));
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+              };
+              if (selects.length >= 3) {
+                setSel(selects[0], ${JSON.stringify(day)});
+                setSel(selects[1], ${JSON.stringify(month)});
+                setSel(selects[2], ${JSON.stringify(year)});
+              }
+              const btn = document.querySelector('button[type="submit"]') || [...document.querySelectorAll('button')].find((b) => /xác nhận|confirm|continue|tiếp tục|create/i.test((b.innerText || '').trim()));
+              if (btn) btn.click();
+              return true;
+            })()`
+          ).catch(() => {});
+          await sleep(4500);
+          continue;
+        }
+        if (pageState.state === 'onboarding_btn' && isMuseOrigin(cur, settings.app_url) && !isAccountDetour(cur) && onboardingClicks < 3) {
+          onboardingClicks += 1;
+          onStep?.(`Đang bấm "${pageState.label}"…`);
+          await this._eval(
+            win,
+            `(() => {
+              const btns = [...document.querySelectorAll('button, [role="button"]')].filter((b) => b.offsetParent !== null && !b.disabled);
+              const b = btns.find((x) => /^(get started|start|accept|agree|continue|next|bắt đầu|đồng ý|chấp nhận|tiếp tục)$/i.test(String(x.innerText || '').trim()));
+              if (b) b.click();
+            })()`
+          ).catch(() => {});
+          await sleep(2000);
+          continue;
+        }
+        if (pageState.state === 'logged_in' && isMuseOrigin(cur, settings.app_url) && !isAccountDetour(cur)) {
+          if (isAborted?.()) return { ok: false, error: 'Đã dừng hoặc quá thời gian.' };
+          const cnt = await this._countMetaCookies(account);
+          if (isAborted?.()) return { ok: false, error: 'Đã dừng hoặc quá thời gian.' };
+          this.store.updateAccount(account.id, {
+            cookie_status: 'ok',
+            cookie_count: cnt,
+            cookie_checked_at: new Date().toISOString(),
+            note: '',
+            cooldown_reason: '',
+          });
+          hideOnFinish = true;
+          this.log('success', `[${account.name}] ${isRegMode ? 'Reg tài khoản Muse' : 'Auto Batch Login'} thành công (${account.email}, ${cnt} cookie).`);
+          return { ok: true, count: cnt, code, registered: isRegMode };
         }
       }
 
@@ -1185,7 +1269,10 @@ class MuseBrowserDriver {
       }
       throw err;
     } finally {
-      if (slimSes) slimSes.__museSlimLogin = false;
+      if (slimSes) {
+        slimSes.__museSlimLogin = false;
+        slimSes.__museAllowAllRequests = false;
+      }
       this.releaseSlot(account.id, slot);
       const shouldDestroy = (destroyOnFail || closeAfterLogin) && !slot.held;
       if (shouldDestroy && win && !win.isDestroyed()) {
@@ -1493,6 +1580,11 @@ class MuseBrowserDriver {
     const existing = readOnly ? pool.find((s) => s.win && !s.win.isDestroyed()) : null;
     const slot = existing || (await this.acquireSlot(account, { visible: Boolean(visible), held: false }));
     const win = slot.win;
+    if (win && !win.isDestroyed() && win.webContents?.session) {
+      if (action === 'navigate' && arguments[1]?.allowAllRequests) {
+        win.webContents.session.__museAllowAllRequests = true;
+      }
+    }
     try {
       if (action === 'navigate') {
         if (!url) throw new Error('Thiếu url');

@@ -385,6 +385,31 @@ function getMuseComponentVersion() {
         sendJson(res, 200, { ok: true, ...engine.stopBatchLogin() });
         return true;
       }
+      // Auto Batch Register via Proxy
+      if (req.method === 'POST' && pathname === '/api/muse/accounts/batch-register') {
+        const body = await readJsonBody(req);
+        const entries = Array.isArray(body.entries)
+          ? body.entries
+          : (body.raw ? parseBatchLoginLines(body.raw) : []);
+        const out = await engine.startBatchRegister({
+          count: Number(body.count) || 1,
+          domain: body.domain || 'gndaihub.site',
+          entries,
+          concurrency: Number(body.concurrency) || 1,
+          visible: Boolean(body.visible),
+          maxProxyRetries: body.maxProxyRetries !== undefined ? Number(body.maxProxyRetries) : 4,
+        });
+        sendJson(res, out.ok ? 200 : 400, out);
+        return true;
+      }
+      if (req.method === 'GET' && pathname === '/api/muse/accounts/batch-register/status') {
+        sendJson(res, 200, { ok: true, ...engine.getBatchRegisterStatus() });
+        return true;
+      }
+      if (req.method === 'POST' && pathname === '/api/muse/accounts/batch-register/stop') {
+        sendJson(res, 200, { ok: true, ...engine.stopBatchRegister() });
+        return true;
+      }
       const accMatch = pathname.match(/^\/api\/muse\/accounts\/([^/]+)$/);
       if (accMatch) {
         const id = decodeURIComponent(accMatch[1]);

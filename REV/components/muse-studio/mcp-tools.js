@@ -142,6 +142,20 @@ function registerMuseToolsWithBackend(server, backend, z) {
   );
 
   server.tool(
+    'muse_batch_register',
+    'Auto-register new Muse accounts through healthy proxies (auto-generates @gndaihub.site emails or uses raw lines, handles OTP + DOB + proxy rotation).',
+    {
+      action: z.enum(['start', 'status', 'stop']).default('status'),
+      count: z.number().int().min(1).max(50).default(1).describe('Number of accounts to register (when raw is omitted)'),
+      domain: z.string().default('gndaihub.site').describe('Mailbox domain for auto-generated emails'),
+      raw: z.string().optional().describe('Optional custom lines "email | mailbox_url"'),
+      concurrency: z.number().int().min(1).max(5).default(1),
+      visible: z.boolean().default(false),
+    },
+    async (args) => textResult(await backend.batchRegister(args))
+  );
+
+  server.tool(
     'muse_browser_control',
     'Directly control or inspect any Muse account isolated Electron BrowserWindow (navigate, inspect DOM/inputs/buttons, eval JS, screenshot, console_logs, or clear_console) to test and debug Muse live.',
     {
@@ -263,6 +277,17 @@ function registerMuseMcpTools(server, { store, engine, z: injectedZ }) {
       if (action === 'stop') return { ok: true, ...engine.stopBatchLogin() };
       return engine.startBatchLogin(parseBatchLoginLines(raw || ''), { concurrency });
     },
+    batchRegister: async ({ action, count, domain, raw, concurrency, visible }) => {
+      if (action === 'status') return { ok: true, ...engine.getBatchRegisterStatus() };
+      if (action === 'stop') return { ok: true, ...engine.stopBatchRegister() };
+      return engine.startBatchRegister({
+        count,
+        domain,
+        entries: raw ? parseBatchLoginLines(raw) : [],
+        concurrency,
+        visible,
+      });
+    },
     browserControl: async ({ accountId, action, url, expression, visible, limit }) => {
       const acc = store.getAccount(accountId);
       if (!acc) return { ok: false, error: 'Account not found' };
@@ -348,6 +373,11 @@ function registerMuseProxyMcpTools(server, { baseUrl = 'http://127.0.0.1:9334', 
       if (action === 'status') return req('GET', '/api/muse/accounts/batch-login/status');
       if (action === 'stop') return req('POST', '/api/muse/accounts/batch-login/stop');
       return req('POST', '/api/muse/accounts/batch-login', { raw, concurrency });
+    },
+    batchRegister: ({ action, count, domain, raw, concurrency, visible }) => {
+      if (action === 'status') return req('GET', '/api/muse/accounts/batch-register/status');
+      if (action === 'stop') return req('POST', '/api/muse/accounts/batch-register/stop');
+      return req('POST', '/api/muse/accounts/batch-register', { count, domain, raw, concurrency, visible });
     },
     browserControl: ({ accountId, action, url, expression, visible, limit }) =>
       req('POST', `/api/muse/accounts/${encodeURIComponent(accountId)}/browser`, { action, url, expression, visible, limit }),

@@ -589,6 +589,7 @@
             <button class="btn sm danger" onclick="bulkAcc('stop_all')">Dừng</button>
             <button class="btn sm dark" id="btnLoginPending">Login chưa ĐN</button>
             <button class="btn sm" id="btnBatchLogin">Batch Login</button>
+            <button class="btn sm" id="btnBatchReg">Reg Acc Proxy</button>
             <button class="btn sm primary" id="btnAddAcc">+ Thêm TK</button>
           </div>
           <div class="scroll">
@@ -906,6 +907,48 @@
       <button class="btn sm primary" id="btnBatchStart">▶ Bắt đầu Batch Login</button>
     </div>
     <div id="batchLoginStatus" class="muted" style="font-size:12px;max-height:180px;overflow:auto"></div>
+  </div>
+</div>
+
+<!-- Auto Batch Register Modal -->
+<div class="modal-bg" id="batchRegModal">
+  <div class="modal" style="width:620px">
+    <div class="row">
+      <strong style="font-size:15px">Reg Tài Khoản Muse Qua Proxy</strong>
+      <div class="spacer"></div>
+      <button class="btn sm" id="btnRegClose">Đóng</button>
+    </div>
+    <div class="row" style="gap:10px">
+      <div class="field" style="width:120px">
+        <label>Số lượng acc</label>
+        <input class="input num" type="number" id="regCount" min="1" max="50" value="1">
+      </div>
+      <div class="field" style="flex:1">
+        <label>Domain Mailbox (tự tạo email)</label>
+        <input class="input" id="regDomain" value="gndaihub.site" placeholder="gndaihub.site">
+      </div>
+      <div class="field" style="width:120px">
+        <label>Luồng song song</label>
+        <select id="regConcurrency">
+          <option value="1">1</option>
+          <option value="2">2</option>
+          <option value="3">3</option>
+        </select>
+      </div>
+    </div>
+    <div class="muted" style="font-size:12px">
+      Tùy chọn: dán danh sách <code>email | mailbox_url</code> riêng bên dưới (để trống nếu muốn tự sinh email mới).
+    </div>
+    <textarea id="batchRegInput" rows="4" placeholder="(Tùy chọn) email@gndaihub.site | https://gndaihub.site/mailbox?email=..."></textarea>
+    <div class="row">
+      <label class="row" style="gap:6px;font-size:12px;cursor:pointer">
+        <input type="checkbox" id="regVisible"> Hiện cửa sổ trình duyệt
+      </label>
+      <div class="spacer"></div>
+      <button class="btn sm danger" id="btnRegStop" style="display:none">Dừng</button>
+      <button class="btn sm primary" id="btnRegStart">▶ Bắt đầu Reg Acc</button>
+    </div>
+    <div id="batchRegStatus" class="muted" style="font-size:12px;max-height:180px;overflow:auto"></div>
   </div>
 </div>
 
@@ -1792,6 +1835,42 @@ $('#btnBatchStart').onclick = async () => {
     renderBatchStatus(st);
     if (batchPollTimer) clearInterval(batchPollTimer);
     batchPollTimer = setInterval(pollBatchStatus, 2000);
+    refresh();
+  } catch (e) { alert(e.message); }
+};
+
+// Auto Batch Register via Proxy
+let regPollTimer = null;
+function renderRegStatus(st) {
+  const box = $('#batchRegStatus');
+  if (!st || !st.items) return;
+  $('#btnRegStop').style.display = st.active ? 'inline-flex' : 'none';
+  $('#btnRegStart').disabled = Boolean(st.active);
+  box.innerHTML = `<div style="margin-bottom:6px"><b>${st.active ? 'Đang chạy' : 'Trạng thái'}:</b> ${st.done}/${st.total} xong · ${st.succeeded || 0} thành công · ${st.failed || 0} lỗi/thủ công</div>` +
+    st.items.map((it) => `<div><span class="st st-${it.status==='done'?'ok':(it.status==='running'?'running':(it.status==='pending'?'wait':'error'))}">${esc(it.status)}</span> <b>${esc(it.email)}</b> — ${esc(it.step || it.error || '')}</div>`).join('');
+}
+async function pollRegStatus() {
+  try {
+    const st = await api('GET', '/api/muse/accounts/batch-register/status');
+    renderRegStatus(st);
+    if (!st.active && regPollTimer) { clearInterval(regPollTimer); regPollTimer = null; refresh(); }
+  } catch {}
+}
+$('#btnBatchReg').onclick = () => { $('#batchRegModal').classList.add('open'); pollRegStatus(); };
+$('#btnRegClose').onclick = () => $('#batchRegModal').classList.remove('open');
+$('#btnRegStop').onclick = () => api('POST', '/api/muse/accounts/batch-register/stop').then(renderRegStatus);
+$('#btnRegStart').onclick = async () => {
+  try {
+    const st = await api('POST', '/api/muse/accounts/batch-register', {
+      count: Number($('#regCount').value) || 1,
+      domain: $('#regDomain').value.trim() || 'gndaihub.site',
+      raw: $('#batchRegInput').value.trim(),
+      concurrency: Number($('#regConcurrency').value) || 1,
+      visible: Boolean($('#regVisible').checked),
+    });
+    renderRegStatus(st);
+    if (regPollTimer) clearInterval(regPollTimer);
+    regPollTimer = setInterval(pollRegStatus, 2000);
     refresh();
   } catch (e) { alert(e.message); }
 };

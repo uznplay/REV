@@ -702,6 +702,18 @@ function summarizeSubscription(rawText = '', jsonObj = null) {
   };
 }
 
+function generateRandomMailbox(domain = 'gndaihub.site') {
+  const cleanDomain = String(domain || 'gndaihub.site').trim().replace(/^@+/, '').toLowerCase() || 'gndaihub.site';
+  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  let local = '';
+  for (let i = 0; i < 16; i += 1) {
+    local += chars[Math.floor(Math.random() * chars.length)];
+  }
+  const email = `${local}@${cleanDomain}`;
+  const mailbox_url = `https://${cleanDomain}/mailbox?email=${encodeURIComponent(email)}`;
+  return { email, mailbox_url };
+}
+
 module.exports = {
   DEFAULT_APP_URL,
   DEFAULT_RATIOS,
@@ -726,6 +738,7 @@ module.exports = {
   parseCookies,
   sanitizeFilename,
   parseBatchLoginLines,
+  generateRandomMailbox,
   extractVerificationCodes,
   extractVerificationCode,
   summarizeSubscription,

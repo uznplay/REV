@@ -25,6 +25,7 @@ const {
   keyframeNeeded,
   pickNextAccount,
   sanitizeFilename,
+  generateRandomMailbox,
 } = require('./muse-logic');
 const { MuseBrowserDriver, uniqueOutputPath } = require('./muse-driver');
 const { HmaManager } = require('./hma-manager');
@@ -62,6 +63,15 @@ class MuseEngine extends EventEmitter {
       succeeded: 0,
       failed: 0,
       items: [], // { accountId, email, status, step, error }
+    };
+    this._batchRegister = {
+      active: false,
+      aborted: false,
+      total: 0,
+      done: 0,
+      succeeded: 0,
+      failed: 0,
+      items: [], // { accountId, email, proxyName, status, step, error }
     };
 
     this.hma = new HmaManager({
@@ -715,6 +725,280 @@ class MuseEngine extends EventEmitter {
     })();
 
     return { ok: true, ...this.getBatchLoginStatus() };
+  }
+
+  getBatchRegisterStatus() {
+    return {
+      active: this._batchRegister.active,
+      total: this._batchRegister.total,
+      done: this._batchRegister.done,
+      succeeded: this._batchRegister.succeeded,
+      failed: this._batchRegister.failed,
+      items: this._batchRegister.items.map((x) => ({ ...x })),
+    };
+  }
+
+  stopBatchRegister() {
+    this._batchRegister.aborted = true;
+    this.log('warn', 'Đang dừng Auto Reg Acc Muse qua Proxy…');
+    return this.getBatchRegisterStatus();
+  }
+
+  /**
+   * Auto-register brand-new Muse accounts through healthy proxies:
+   *  - Generates random @<domain> emails (or uses provided entries)
+   *  - Strictly uses healthy proxies (never leaks real IP)
+   *  - Handles OTP + Birthday (DOB) + onboarding + Checkpoint/CAPTCHA manual pause
+   *  - Automatically rotates proxy + fresh email on registrationBlocked (403) or proxy failure
+   */
+  async startBatchRegister({
+    count = 1,
+    domain = 'gndaihub.site',
+    entries = [],
+    concurrency = 1,
+    visible = false,
+    maxProxyRetries = 4,
+  } = {}) {
+    if (this._batchRegister.active) {
+      return { ok: false, error: 'Đang chạy Auto Reg Acc Muse — hãy chờ hoặc bấm Dừng.' };
+    }
+    if (this._batchLogin.active) {
+      return { ok: false, error: 'Auto Batch Login đang chạy — hãy chờ hoàn tất trước khi Reg.' };
+    }
+
+    const healthyProxies = this.store.listProxies().filter(
+      (p) => p && p.status !== 'dead' && (!p.cooldown_until || Date.parse(p.cooldown_until) <= Date.now())
+    );
+    if (!healthyProxies.length) {
+      return { ok: false, error: 'Không có proxy khỏe nào khả dụng để Reg tài khoản Muse.' };
+    }
+
+    const targetList = Array.isArray(entries) && entries.length
+      ? entries.map((e) => ({ ...e, autoGen: false }))
+      : Array.from({ length: Math.max(1, Math.min(50, Number(count) || 1)) }, () => ({
+          ...generateRandomMailbox(domain),
+          autoGen: true,
+        }));
+
+    const items = targetList.map((e, idx) => ({
+      index: idx + 1,
+      accountId: '',
+      email: e.email,
+      mailbox_url: e.mailbox_url || '',
+      autoGen: Boolean(e.autoGen),
+      proxyId: e.proxy_id || '',
+      proxyName: '',
+      status: 'pending',
+      step: 'Chờ chạy',
+      error: '',
+    }));
+
+    this._batchRegister = {
+      active: true,
+      aborted: false,
+      total: items.length,
+      done: 0,
+      succeeded: 0,
+      failed: 0,
+      items,
+    };
+    this.log('info', `Bắt đầu Auto Reg ${items.length} tài khoản Muse qua Proxy (song song: ${concurrency}).`);
+    this._emitState();
+
+    const workers = Math.max(1, Math.min(5, Number(concurrency) || 1));
+    const triedProxyIdsGlobal = new Set();
+
+    const pickCleanProxy = (excludeSet) => {
+      const now = Date.now();
+      const usage = {};
+      for (const a of this.store.listAccounts()) {
+        if (a.proxy_id && this.store.isAccountOccupyingProxy(a)) {
+          usage[a.proxy_id] = (usage[a.proxy_id] || 0) + 1;
+        }
+      }
+      const candidates = this.store.listProxies()
+        .filter((p) => {
+          if (!p || p.status === 'dead') return false;
+          if (p.cooldown_until && Date.parse(p.cooldown_until) > now) return false;
+          if (p.reg_cooldown_until && Date.parse(p.reg_cooldown_until) > now) return false;
+          if (excludeSet && excludeSet.has(p.id)) return false;
+          return true;
+        })
+        .sort((a, b) => {
+          const ua = usage[a.id] || 0;
+          const ub = usage[b.id] || 0;
+          if (ua !== ub) return ua - ub;
+          return this.store.computeProxyHealth(b) - this.store.computeProxyHealth(a);
+        });
+      return candidates[0] || null;
+    };
+
+    (async () => {
+      try {
+        if (this.store.isHmaAvailable() || this.hma.connected || this.hma.busy) {
+          await this.hma.ensureDisconnected({ reason: 'Chạy Auto Reg Acc Muse qua Proxy' }).catch(() => {});
+        }
+        this._netMode = 'proxy';
+        this._emitState();
+
+        const queue = [...items];
+        const runRegItem = async (item) => {
+          item.status = 'running';
+          const triedForItem = new Set();
+          let currentAcc = null;
+          let lastErr = '';
+
+          for (let attempt = 0; attempt <= maxProxyRetries; attempt += 1) {
+            if (this._batchRegister.aborted) {
+              lastErr = 'Đã dừng bởi người dùng';
+              break;
+            }
+
+            let px = item.proxyId && attempt === 0
+              ? this.store.getProxy(item.proxyId)
+              : pickCleanProxy(triedForItem);
+            if (!px) px = pickCleanProxy(new Set());
+            if (!px) {
+              lastErr = 'Hết proxy khỏe khả dụng để Reg';
+              break;
+            }
+            triedForItem.add(px.id);
+            triedProxyIdsGlobal.add(px.id);
+
+            // On retry after registrationBlocked on an auto-generated item, generate a fresh email too
+            if (attempt > 0 && item.autoGen) {
+              if (currentAcc) {
+                await this.deleteAccountClean(currentAcc.id).catch(() => {});
+                currentAcc = null;
+              }
+              const fresh = generateRandomMailbox(domain);
+              item.email = fresh.email;
+              item.mailbox_url = fresh.mailbox_url;
+            }
+
+            item.proxyId = px.id;
+            item.proxyName = px.name;
+            item.step = `Đang reg qua proxy ${px.name} (lần ${attempt + 1})…`;
+            this._emitState();
+
+            if (!currentAcc) {
+              const added = this.store.addAccount({
+                name: item.email.split('@')[0],
+                email: item.email,
+                mailbox_url: item.mailbox_url,
+                proxy_id: px.id,
+              });
+              currentAcc = added && added.duplicate ? added.account : added;
+              if (currentAcc && currentAcc.proxy_id !== px.id) {
+                currentAcc = this.store.updateAccount(currentAcc.id, { proxy_id: px.id });
+              }
+            } else {
+              currentAcc = this.store.updateAccount(currentAcc.id, { proxy_id: px.id });
+            }
+            item.accountId = currentAcc.id;
+
+            try {
+              let regTimer = null;
+              let timedOut = false;
+              const res = await Promise.race([
+                this.driver.autoLoginWithMailbox(currentAcc, {
+                  isAborted: () => this._batchRegister.aborted || timedOut,
+                  visible: Boolean(visible),
+                  closeAfterLogin: true,
+                  mode: 'register',
+                  allowAllRequests: true,
+                  onStep: (msg) => {
+                    if (timedOut) return;
+                    item.step = `[${px.name}] ${msg}`;
+                    this._emitState();
+                  },
+                }),
+                new Promise((_, reject) => {
+                  regTimer = setTimeout(() => {
+                    timedOut = true;
+                    reject(new Error('ERR_TIMED_OUT: Quá thời gian Reg (110s) — proxy chậm hoặc bị treo.'));
+                  }, 110000);
+                }),
+              ]).finally(() => { if (regTimer) clearTimeout(regTimer); });
+
+              if (res.ok) {
+                this.lastActivityByAccount[currentAcc.id] = Date.now();
+                this.store.updateAccount(currentAcc.id, { cooldown_reason: '', note: '' });
+                item.status = 'done';
+                item.step = `Reg thành công qua ${px.name} (${res.count || 0} cookie)`;
+                this._batchRegister.succeeded += 1;
+                this._batchRegister.done += 1;
+                this._emitState();
+                return;
+              }
+
+              if (res.needsManual) {
+                item.status = 'manual';
+                item.error = res.error || 'Cần xác minh thủ công';
+                item.step = `[${px.name}] ${item.error}`;
+                this.store.updateAccount(currentAcc.id, { note: item.error });
+                this._batchRegister.failed += 1;
+                this._batchRegister.done += 1;
+                this._emitState();
+                return;
+              }
+
+              if (res.registrationBlocked) {
+                this.store.updateProxy(px.id, {
+                  reg_cooldown_until: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+                });
+                lastErr = res.error || 'registrationBlocked';
+                this.driver.closeAccount(currentAcc.id);
+                continue;
+              }
+
+              lastErr = res.error || 'Reg thất bại';
+              break;
+            } catch (err) {
+              lastErr = err?.message || String(err);
+              this.driver.closeAccount(currentAcc.id);
+              const isProxyErr = /ERR_FAILED|ERR_PROXY|ERR_TIMED_OUT|ERR_CONNECTION|ERR_TUNNEL|ERR_NAME_NOT_RESOLVED|ERR_EMPTY_RESPONSE|ERR_SSL|net::ERR_/i.test(lastErr);
+              if (isProxyErr && attempt < maxProxyRetries) {
+                this.store.updateProxy(px.id, {
+                  status: 'cooldown',
+                  cooldown_until: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+                  cooldown_reason: `Reg proxy lỗi (${lastErr.slice(0, 60)})`,
+                });
+                continue;
+              }
+              break;
+            }
+          }
+
+          // Clean up failed auto-generated temp account so account list stays clean
+          if (currentAcc && item.autoGen) {
+            await this.deleteAccountClean(currentAcc.id).catch(() => {});
+            item.accountId = '';
+          }
+          item.status = 'error';
+          item.error = lastErr || 'Thất bại';
+          item.step = item.error;
+          this._batchRegister.failed += 1;
+          this._batchRegister.done += 1;
+          this._emitState();
+        };
+
+        await Promise.all(
+          Array.from({ length: Math.min(workers, queue.length) }, async () => {
+            while (queue.length > 0 && !this._batchRegister.aborted) {
+              const item = queue.shift();
+              await runRegItem(item);
+            }
+          })
+        );
+      } finally {
+        this._batchRegister.active = false;
+        this.log('success', `Hoàn tất Reg Acc Muse: ${this._batchRegister.succeeded}/${this._batchRegister.total} thành công, ${this._batchRegister.failed} lỗi/thủ công.`);
+        this._emitState();
+      }
+    })();
+
+    return { ok: true, ...this.getBatchRegisterStatus() };
   }
 
   getSummary() {
