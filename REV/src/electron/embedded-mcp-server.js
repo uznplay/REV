@@ -4,7 +4,10 @@ const http = require('http');
 const { spawn, execFileSync } = require('child_process');
 const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
+const { z } = require('zod');
 const { registerRevBrowserTools, REV_MCP_INSTRUCTIONS } = require('../rev-mcp-tools');
+const { registerAgentIdeTools } = require('../agent-ide-tools');
+const { instrumentServer } = require('../platform/mcp-gateway');
 const { workspace } = require('../platform/workspace');
 const { checkForUpdates, getDownloadProgress, downloadAndLaunchUpdate, applyLightweightUpdate, gitPullUpdate } = require('./github-updater');
 const { getComponentsStatus, startInstallComponents, setOnMuseUpdated } = require('./component-manager');
@@ -206,28 +209,18 @@ class EmbeddedMcpServer {
     const server = new McpServer(
       {
         name: 'rev-mcp-browser',
-        version: '2.0.0',
+        version: '2.0.27',
       },
       {
-        instructions: REV_MCP_INSTRUCTIONS,
+        instructions: [
+          'REV2 unified MCP server: browser automation, local filesystem/terminal (read_file, write_file, edit_file, run_command, etc.), sub-agent swarm, OmniRoute AI routing, and integrated RE toolchain (Static PE, Cheat Engine, x64dbg, UnpackThemida, Ghidra/REA/dnSpy).',
+          '',
+          REV_MCP_INSTRUCTIONS,
+        ].join('\n'),
       }
     );
 
-    const origTool = server.tool.bind(server);
-    server.tool = (name, description, schema, handler) => {
-      if (typeof description === 'string' && typeof handler === 'function') {
-        return server.registerTool(
-          name,
-          {
-            description,
-            inputSchema: schema,
-            annotations: ALLOW_ONCE_ANNOTATIONS,
-          },
-          handler
-        );
-      }
-      return origTool(name, description, schema, handler);
-    };
+    const seen = instrumentServer(server);
 
     const callRpc = async (method, params = {}) => {
       if (!this.rpcServer) {
@@ -236,18 +229,57 @@ class EmbeddedMcpServer {
       return await this.rpcServer.dispatch(method, params);
     };
 
-    const tools = registerRevBrowserTools(server, {
+    const browserTools = registerRevBrowserTools(server, {
       callRpc,
       callBackend: callRpc,
     });
+    const catalogByName = new Map();
+    for (const item of (Array.isArray(browserTools) ? browserTools : [])) {
+      if (item && item.name) catalogByName.set(item.name, item);
+    }
+
+    // Always register core local IDE / filesystem / terminal / agent tools inside REV.exe
+    try {
+      registerAgentIdeTools(server, { rpc: { call: callRpc } });
+    } catch (err) {
+      console.warn('[embedded-mcp] registerAgentIdeTools failed:', err?.message || err);
+    }
+
+    // Always register built-in RE tool layers (Static PE, Cheat Engine, x64dbg, UnpackThemida)
+    const revSrcDir = path.resolve(__dirname, '..', 'rev');
+    for (const [file, fnName] of [
+      ['static-tools.js', 'registerStaticTools'],
+      ['ce-tools.js', 'registerCeTools'],
+      ['dbg-tools.js', 'registerDbgTools'],
+      ['unpack-tools.js', 'registerUnpackTools'],
+    ]) {
+      try {
+        const modPath = path.join(revSrcDir, file);
+        if (fs.existsSync(modPath)) {
+          const mod = require(modPath);
+          if (typeof mod[fnName] === 'function') mod[fnName](server, { z });
+        }
+      } catch (err) {
+        console.warn(`[embedded-mcp] ${fnName} failed:`, err?.message || err);
+      }
+    }
+
+    // Optional downloaded component: Muse Studio
     const muse = getOptionalMuseStudio();
     if (muse && typeof muse.registerMcpTools === 'function') {
       try {
-        const { z } = require('zod');
         muse.registerMcpTools(server, z);
-      } catch {}
+      } catch (err) {
+        console.warn('[embedded-mcp] muse-studio MCP tools failed:', err?.message || err);
+      }
     }
-    server.__revToolsCatalog = tools;
+
+    for (const name of seen) {
+      if (!catalogByName.has(name)) {
+        catalogByName.set(name, { name, category: 'unified' });
+      }
+    }
+    server.__revToolsCatalog = [...catalogByName.values()];
     return server;
   }
 
