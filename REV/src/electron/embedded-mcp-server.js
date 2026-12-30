@@ -7,6 +7,7 @@ const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/ser
 const { z } = require('zod');
 const { registerRevBrowserTools, REV_MCP_INSTRUCTIONS } = require('../rev-mcp-tools');
 const { registerAgentIdeTools } = require('../agent-ide-tools');
+const { registerOfficeTools } = require('../office-tools');
 const { instrumentServer } = require('../platform/mcp-gateway');
 const { workspace } = require('../platform/workspace');
 const { checkForUpdates, getDownloadProgress, downloadAndLaunchUpdate, applyLightweightUpdate, gitPullUpdate } = require('./github-updater');
@@ -243,6 +244,13 @@ class EmbeddedMcpServer {
       registerAgentIdeTools(server, { rpc: { call: callRpc } });
     } catch (err) {
       console.warn('[embedded-mcp] registerAgentIdeTools failed:', err?.message || err);
+    }
+
+    // Always register zero-dependency Office & TXT tools (Excel, Word, PowerPoint, TXT)
+    try {
+      registerOfficeTools(server, { z });
+    } catch (err) {
+      console.warn('[embedded-mcp] registerOfficeTools failed:', err?.message || err);
     }
 
     // Always register built-in RE tool layers (Static PE, Cheat Engine, x64dbg, UnpackThemida)
