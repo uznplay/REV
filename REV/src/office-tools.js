@@ -16,6 +16,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { latexToOmml, splitMathSegments, renderUnicodeMathInText } = require('./office-math');
 
 function xmlEsc(str) {
   return String(str ?? '')
@@ -207,10 +208,13 @@ function readXlsx(filePath, { sheet, maxRows = 200 } = {}) {
           while ((tm = tr.exec(body))) tParts.push(xmlUnesc(tm[1]));
           val = tParts.join('');
         } else {
+          const fm = body.match(/<f[^>]*>([\s\S]*?)<\/f>/i);
           const vm = body.match(/<v[^>]*>([\s\S]*?)<\/v>/i);
           if (vm) {
             const raw = xmlUnesc(vm[1]);
             val = tAttr === 's' ? (shared[Number(raw)] ?? raw) : (tAttr === 'b' ? (raw === '1') : raw);
+          } else if (fm) {
+            val = `=${xmlUnesc(fm[1])}`;
           }
         }
         while (cells.length < col) cells.push('');
@@ -255,13 +259,23 @@ function writeXlsx(filePath, { sheetName = 'Sheet1', rows = [], append = false }
     const rNum = ri + 1;
     const cellsXml = row.map((val, ci) => {
       const ref = `${idxToCol(ci)}${rNum}`;
+      // Real Excel formula cell: { formula: "SUM(B2:B10)" } OR string starting with "="
+      if (val && typeof val === 'object' && typeof val.formula === 'string') {
+        const fText = val.formula.replace(/^=/, '');
+        return `<c r="${ref}"><f>${xmlEsc(fText)}</f></c>`;
+      }
+      if (typeof val === 'string' && val.startsWith('=') && val.length > 1) {
+        return `<c r="${ref}"><f>${xmlEsc(val.slice(1))}</f></c>`;
+      }
       if (typeof val === 'number' && Number.isFinite(val)) {
         return `<c r="${ref}"><v>${val}</v></c>`;
       }
       if (typeof val === 'boolean') {
         return `<c r="${ref}" t="b"><v>${val ? 1 : 0}</v></c>`;
       }
-      return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(val)}</t></is></c>`;
+      // Convert any $...$ LaTeX math in text cells to crisp Unicode math (x², √x, ÷, ×, ≤, π, ½...)
+      const displayStr = renderUnicodeMathInText(String(val ?? ''));
+      return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(displayStr)}</t></is></c>`;
     }).join('');
     return `<row r="${rNum}">${cellsXml}</row>`;
   }).join('');
@@ -327,7 +341,7 @@ function readDocx(filePath, { maxChars = 20000 } = {}) {
     let pm;
     while ((pm = pRe.exec(xml))) {
       const parts = [];
-      const tRe = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/gi;
+      const tRe = /<(?:w|m):t(?:\s[^>]*)?>([\s\S]*?)<\/(?:w|m):t>/gi;
       let tm;
       while ((tm = tRe.exec(pm[1]))) parts.push(xmlUnesc(tm[1]));
       const line = parts.join('');
@@ -344,22 +358,58 @@ function readDocx(filePath, { maxChars = 20000 } = {}) {
   });
 }
 
+function makeDocxRunXml(text, rPrXml = '') {
+  return `<w:r>${rPrXml ? `<w:rPr>${rPrXml}</w:rPr>` : ''}<w:t xml:space="preserve">${xmlEsc(text)}</w:t></w:r>`;
+}
+
+function makeDocxInlineContentXml(rawText, rPrXml = '') {
+  const segs = splitMathSegments(rawText);
+  if (!segs.length) return makeDocxRunXml('', rPrXml);
+  return segs.map((seg) => {
+    if (seg.kind === 'math' || seg.kind === 'display_math') {
+      return latexToOmml(seg.value);
+    }
+    return makeDocxRunXml(seg.value, rPrXml);
+  }).join('');
+}
+
 function makeDocxParagraphXml(item) {
   if (typeof item === 'string') {
-    return `<w:p><w:r><w:t xml:space="preserve">${xmlEsc(item)}</w:t></w:r></w:p>`;
+    const trimmed = item.trim();
+    if (trimmed.startsWith('$$') && trimmed.endsWith('$$') && trimmed.length > 4) {
+      return `<w:p><w:pPr><w:jc w:val="center"/></w:pPr><m:oMathPara>${latexToOmml(trimmed.slice(2, -2))}</m:oMathPara></w:p>`;
+    }
+    return `<w:p>${makeDocxInlineContentXml(item)}</w:p>`;
   }
   const type = String(item?.type || 'p').toLowerCase();
+  if (type === 'math') {
+    const latex = String(item?.latex ?? item?.text ?? '');
+    if (item?.inline) return `<w:p>${latexToOmml(latex)}</w:p>`;
+    return `<w:p><w:pPr><w:jc w:val="center"/></w:pPr><m:oMathPara>${latexToOmml(latex)}</m:oMathPara></w:p>`;
+  }
+  if (type === 'table') {
+    const headers = Array.isArray(item?.headers) ? item.headers : [];
+    const rows = Array.isArray(item?.rows) ? item.rows : [];
+    const mkCell = (cellVal, isHead) => {
+      const rPr = isHead ? '<w:b/>' : '';
+      return `<w:tc><w:tcPr><w:tcW w:w="2200" w:type="dxa"/></w:tcPr><w:p>${makeDocxInlineContentXml(String(cellVal ?? ''), rPr)}</w:p></w:tc>`;
+    };
+    const headXml = headers.length ? `<w:tr>${headers.map((h) => mkCell(h, true)).join('')}</w:tr>` : '';
+    const bodyRowsXml = rows.map((r) => `<w:tr>${(Array.isArray(r) ? r : [r]).map((c) => mkCell(c, false)).join('')}</w:tr>`).join('');
+    const tblPr = '<w:tblPr><w:tblBorders><w:top w:val="single" w:sz="4" w:color="auto"/><w:left w:val="single" w:sz="4" w:color="auto"/><w:bottom w:val="single" w:sz="4" w:color="auto"/><w:right w:val="single" w:sz="4" w:color="auto"/><w:insideH w:val="single" w:sz="4" w:color="auto"/><w:insideV w:val="single" w:sz="4" w:color="auto"/></w:tblBorders></w:tblPr>';
+    return `<w:tbl>${tblPr}${headXml}${bodyRowsXml}</w:tbl>`;
+  }
   const txt = String(item?.text ?? '');
   if (type === 'h1') {
-    return `<w:p><w:r><w:rPr><w:b/><w:sz w:val="36"/><w:szCs w:val="36"/></w:rPr><w:t xml:space="preserve">${xmlEsc(txt)}</w:t></w:r></w:p>`;
+    return `<w:p>${makeDocxInlineContentXml(txt, '<w:b/><w:sz w:val="36"/><w:szCs w:val="36"/>')}</w:p>`;
   }
   if (type === 'h2') {
-    return `<w:p><w:r><w:rPr><w:b/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr><w:t xml:space="preserve">${xmlEsc(txt)}</w:t></w:r></w:p>`;
+    return `<w:p>${makeDocxInlineContentXml(txt, '<w:b/><w:sz w:val="28"/><w:szCs w:val="28"/>')}</w:p>`;
   }
   if (type === 'bullet') {
-    return `<w:p><w:r><w:t xml:space="preserve">• ${xmlEsc(txt)}</w:t></w:r></w:p>`;
+    return `<w:p>${makeDocxInlineContentXml(`• ${txt}`)}</w:p>`;
   }
-  return `<w:p><w:r><w:t xml:space="preserve">${xmlEsc(txt)}</w:t></w:r></w:p>`;
+  return `<w:p>${makeDocxInlineContentXml(txt)}</w:p>`;
 }
 
 function writeDocx(filePath, { title, paragraphs = [], append = false } = {}) {
@@ -388,7 +438,8 @@ function writeDocx(filePath, { title, paragraphs = [], append = false } = {}) {
         '</Relationships>',
       'word/document.xml':
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
-        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" ' +
+        'xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">' +
         `<w:body>${bodyXml}</w:body>` +
         '</w:document>',
     });
@@ -433,7 +484,7 @@ function readPptx(filePath) {
     const slides = files.map((f, idx) => {
       const xml = fs.readFileSync(path.join(slidesDir, f), 'utf8');
       const texts = [];
-      const tRe = /<a:t(?:\s[^>]*)?>([\s\S]*?)<\/a:t>/gi;
+      const tRe = /<(?:a|m):t(?:\s[^>]*)?>([\s\S]*?)<\/(?:a|m):t>/gi;
       let tm;
       while ((tm = tRe.exec(xml))) {
         const val = xmlUnesc(tm[1]).trim();
@@ -445,18 +496,32 @@ function readPptx(filePath) {
   });
 }
 
+function buildPptxParagraphRuns(rawLine, rPrAttrs = 'lang="en-US" sz="2200"') {
+  const segs = splitMathSegments(rawLine);
+  if (!segs.length) return `<a:r><a:rPr ${rPrAttrs}/><a:t></a:t></a:r>`;
+  return segs.map((seg) => {
+    if (seg.kind === 'math' || seg.kind === 'display_math') {
+      return `<a14:m>${latexToOmml(seg.value)}</a14:m>`;
+    }
+    return `<a:r><a:rPr ${rPrAttrs}/><a:t>${xmlEsc(seg.value)}</a:t></a:r>`;
+  }).join('');
+}
+
 function buildSlideXml(slide) {
   const title = String(slide?.title || '');
   const lines = [];
   if (slide?.body) lines.push(...String(slide.body).split(/\r?\n/).filter(Boolean));
   if (Array.isArray(slide?.bullets)) lines.push(...slide.bullets.map((b) => `• ${String(b)}`));
+  if (slide?.equation) lines.push(`$$${String(slide.equation).replace(/^\$\$|\$\$$/g, '')}$$`);
   const bodyParas = (lines.length ? lines : ['']).map((ln) =>
-    `<a:p><a:r><a:rPr lang="en-US" sz="2200"/><a:t>${xmlEsc(ln)}</a:t></a:r></a:p>`
+    `<a:p>${buildPptxParagraphRuns(ln, 'lang="en-US" sz="2200"')}</a:p>`
   ).join('');
 
   return (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ' +
+    'xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" ' +
+    'xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" ' +
     'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ' +
     'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">' +
     '<p:cSld><p:spTree>' +
@@ -467,7 +532,7 @@ function buildSlideXml(slide) {
     '<p:spPr><a:xfrm><a:off x="685800" y="457200"/><a:ext cx="10820400" cy="1143000"/></a:xfrm>' +
     '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>' +
     '<p:txBody><a:bodyPr/><a:lstStyle/>' +
-    `<a:p><a:r><a:rPr lang="en-US" sz="3600" b="1"/><a:t>${xmlEsc(title)}</a:t></a:r></a:p>` +
+    `<a:p>${buildPptxParagraphRuns(title, 'lang="en-US" sz="3600" b="1"')}</a:p>` +
     '</p:txBody></p:sp>' +
     // Body shape
     '<p:sp><p:nvSpPr><p:cNvPr id="3" name="Content"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>' +
@@ -632,7 +697,7 @@ function registerOfficeTools(server, { z }) {
 
   server.tool(
     'excel_write',
-    'Create, overwrite, or append rows to an Excel (.xlsx) or CSV (.csv) file. Accepts 2D arrays or arrays of objects.',
+    'Create, overwrite, or append rows to an Excel (.xlsx) or CSV (.csv) file. Supports real formulas (strings starting with "=" or { formula: "SUM(B2:B10)" }) and LaTeX math symbols ($...$ converted to crisp Unicode math like x², √x, ÷, ×, ≤, π, ½).',
     {
       path: z.string().describe('Absolute path to output .xlsx or .csv file'),
       sheetName: z.string().optional().describe('Worksheet name (default Sheet1)'),
@@ -667,14 +732,16 @@ function registerOfficeTools(server, { z }) {
 
   server.tool(
     'word_write',
-    'Create or append to a Word (.docx) document with headings, paragraphs, and bullets.',
+    'Create or append to a Word (.docx) document with headings, paragraphs, bullets, tables, and NATIVE OpenXML Math equations (OMML — true stacked fractions, roots, powers, subscripts, integrals, matrices, systems of equations, Greek symbols — NOT slashes!). Use inline $...$, display $$...$$, or { type: "math", latex: "\\\\frac{a}{b}" }.',
     {
       path: z.string().describe('Absolute path to output .docx file'),
       title: z.string().optional().describe('Optional H1 document title'),
       paragraphs: z.array(z.union([
         z.string(),
         z.object({ type: z.enum(['h1', 'h2', 'p', 'bullet']), text: z.string() }),
-      ])).describe('List of plain strings or structured blocks ({ type, text })'),
+        z.object({ type: z.literal('math'), latex: z.string(), inline: z.boolean().optional() }),
+        z.object({ type: z.literal('table'), headers: z.array(z.any()).optional(), rows: z.array(z.array(z.any())) }),
+      ])).describe('Strings (supports $...$ and $$...$$ LaTeX math), text blocks, { type: "math", latex }, or { type: "table", headers, rows }'),
       append: z.boolean().optional().describe('Append to existing .docx instead of overwriting'),
     },
     async ({ path: filePath, title, paragraphs, append }) => asText(writeDocx(path.resolve(filePath), { title, paragraphs, append }))
@@ -700,14 +767,15 @@ function registerOfficeTools(server, { z }) {
 
   server.tool(
     'pptx_write',
-    'Create a 16:9 PowerPoint (.pptx) presentation with title and bullet/body slides.',
+    'Create a 16:9 PowerPoint (.pptx) presentation with title, bullets, body, and NATIVE OpenXML Math equations (OMML — true stacked fractions, square roots, powers, integrals, matrices). Use $...$, $$...$$, or slide.equation.',
     {
       path: z.string().describe('Absolute path to output .pptx file'),
       slides: z.array(z.object({
         title: z.string(),
         bullets: z.array(z.string()).optional(),
         body: z.string().optional(),
-      })).describe('Slides to create'),
+        equation: z.string().optional(),
+      })).describe('Slides to create (all text fields support $...$ and $$...$$ LaTeX math)'),
     },
     async ({ path: filePath, slides }) => asText(writePptx(path.resolve(filePath), slides))
   );

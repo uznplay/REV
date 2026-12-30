@@ -17,11 +17,11 @@ description: Vận hành hiệu quả với bộ 265 MCP tool của REV 2 (file 
   - Đọc: `read_files` (khi đọc >= 2 file cùng lúc), `read_file` kèm `StartLine`/`EndLine` cho file lớn.
   - Sửa/Ghi: `edit_file` (ưu tiên sửa đúng đoạn tối thiểu), `write_file` (tạo mới), `move_path`, `delete_path` (luôn kiểm tra kỹ đường dẫn trước khi xóa).
 - **Terminal / Hệ thống:** `run_command` (Windows PowerShell — dùng `;`, không dùng `&&`/`||` hoặc flag POSIX không tồn tại), `list_processes`, `kill_process`, `system_info`.
-- **Office & Văn bản (không cần cài Microsoft Office):**
+- **Office & Văn bản (không cần cài Microsoft Office — hỗ trợ Toán học chuẩn OMML cho giáo viên):**
   - Tổng quan nhanh: `office_info`.
-  - Excel (`.xlsx`/`.csv`): `excel_read`, `excel_write` (hỗ trợ `append: true`).
-  - Word (`.docx`): `word_read`, `word_write` (`h1`, `h2`, `p`, `bullet`, hỗ trợ `append: true`), `word_replace`.
-  - PowerPoint (`.pptx`): `pptx_read`, `pptx_write` (slide 16:9).
+  - Excel (`.xlsx`/`.csv`): `excel_read`, `excel_write` (hỗ trợ `append: true`, công thức thật `=SUM(...)` / `{ formula: "SQRT(A2)" }`, và ký hiệu toán Unicode từ `$...$` như `x²`, `√x`, `÷`, `×`, `≤`, `π`, `½`).
+  - Word (`.docx`): `word_read`, `word_write` (`h1`, `h2`, `p`, `bullet`, `table`, **`math`** — dùng `$...$` inline, `$$...$$` display, hoặc `{ type: "math", latex: "\\frac{a}{b}" }` để tạo **phân số xếp chồng thật**, căn bậc hai/bậc n, mũ, chỉ số dưới, tích phân, tổng `∑`, ma trận, hệ phương trình `cases`, ký hiệu Hy Lạp/hình học **chuẩn Microsoft Equation** không dùng gạch chéo!), `word_replace`.
+  - PowerPoint (`.pptx`): `pptx_read`, `pptx_write` (slide 16:9, hỗ trợ `$...$`, `$$...$$`, `equation` chuẩn OMML).
   - Text/Log/Markdown (`.txt`/`.md`/`.log`): `txt_append`, `read_file`, `edit_file`.
 - **Trình duyệt (REV Browser):** `browser_tabs`, `browser_navigate`, `browser_inspect_page`, `browser_click`, `browser_fill`, `browser_evaluate`, `browser_console_logs`, `browser_network_requests`, `browser_screenshot`.
 - **Reverse Engineering (khi cần):** bắt đầu bằng `re_status`, sau đó dùng đúng tầng (`pe_*`, `strings_extract`, `entropy_scan`, `aob_scan_file`, `ghidra_*`, `rea_*`, `dnspy_*`, `ce_*`, `dbg_*`).
