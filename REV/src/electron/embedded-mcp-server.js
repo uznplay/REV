@@ -8,6 +8,7 @@ const { z } = require('zod');
 const { registerRevBrowserTools, REV_MCP_INSTRUCTIONS } = require('../rev-mcp-tools');
 const { registerAgentIdeTools } = require('../agent-ide-tools');
 const { registerOfficeTools } = require('../office-tools');
+const { registerMediaAssetTools } = require('../media-asset-tools');
 const { instrumentServer } = require('../platform/mcp-gateway');
 const { workspace } = require('../platform/workspace');
 const { checkForUpdates, getDownloadProgress, downloadAndLaunchUpdate, applyLightweightUpdate, gitPullUpdate } = require('./github-updater');
@@ -249,6 +250,7 @@ class EmbeddedMcpServer {
     // Always register zero-dependency Office & TXT tools (Excel, Word, PowerPoint, TXT)
     try {
       registerOfficeTools(server, { z });
+      registerMediaAssetTools(server, { z });
     } catch (err) {
       console.warn('[embedded-mcp] registerOfficeTools failed:', err?.message || err);
     }
