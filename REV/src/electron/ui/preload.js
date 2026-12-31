@@ -33,6 +33,22 @@ contextBridge.exposeInMainWorld('revBrowser', {
   getEmbeddedMcpStatus: () => ipcRenderer.invoke('mcp:get-status'),
   onEmbeddedMcpStatus: (cb) => ipcRenderer.on('ui:embedded-mcp-status', (_e, payload) => cb(payload)),
 
+  components: {
+    status: () => ipcRenderer.invoke('components:status'),
+    install: (id) => ipcRenderer.invoke('components:install', id),
+    uninstall: (id) => ipcRenderer.invoke('components:uninstall', id),
+  },
+
+  swarm: {
+    getState: (opts) => ipcRenderer.invoke('swarm:state', opts),
+    createTask: (payload) => ipcRenderer.invoke('swarm:task', payload),
+    verifyTask: (payload) => ipcRenderer.invoke('swarm:verify', payload),
+    retryTask: (payload) => ipcRenderer.invoke('swarm:retry', payload),
+    getBoard: (opts) => ipcRenderer.invoke('swarm:board-get', opts),
+    postBoard: (payload) => ipcRenderer.invoke('swarm:board-post', payload),
+    reset: (opts) => ipcRenderer.invoke('swarm:reset', opts),
+  },
+
   omniroute: {
     status: () => ipcRenderer.invoke('omniroute:status'),
     start: () => ipcRenderer.invoke('omniroute:start'),
@@ -64,5 +80,23 @@ contextBridge.exposeInMainWorld('revBrowser', {
     clearFinished: () => ipcRenderer.invoke('youtube:clear-finished'),
     clearLogs: () => ipcRenderer.invoke('youtube:clear-logs'),
     onStateUpdated: (cb) => ipcRenderer.on('youtube:state-updated', (_e, payload) => cb(payload)),
+  },
+
+  armor: {
+    getStatus: () => ipcRenderer.invoke('armor:get-status'),
+    getLogs: () => ipcRenderer.invoke('armor:get-logs'),
+    clearLogs: () => ipcRenderer.invoke('armor:clear-logs'),
+    getConfig: () => ipcRenderer.invoke('armor:config-get'),
+    setConfig: (partial) => ipcRenderer.invoke('armor:config-set', partial),
+    runCli: (args) => ipcRenderer.invoke('armor:cli', args),
+    runTraeCli: (args) => ipcRenderer.invoke('armor:trae-cli', args),
+    testProviders: () => ipcRenderer.invoke('armor:test-providers'),
+    divertStart: () => ipcRenderer.invoke('armor:divert-start'),
+    divertStop: () => ipcRenderer.invoke('armor:divert-stop'),
+    hudStart: () => ipcRenderer.invoke('armor:hud-start'),
+    hudStop: () => ipcRenderer.invoke('armor:hud-stop'),
+    openHud: () => ipcRenderer.invoke('armor:open-hud'),
+    openDashboard: () => ipcRenderer.invoke('armor:open-dashboard'),
+    onStatusUpdated: (cb) => ipcRenderer.on('armor:status-updated', (_e, data) => cb(data)),
   },
 });

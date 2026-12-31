@@ -2,113 +2,192 @@
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
-  <title>REV Gemini Bridge</title>
+  <title>REV Gemini Swarm Bridge</title>
   <style>
     body {
-      width: 350px;
+      width: 376px;
       margin: 0;
-      padding: 14px;
-      background: #14161a;
-      color: #e6edf3;
+      padding: 12px;
+      background: #09090b;
+      color: #f4f4f5;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      font-size: 13px;
+      font-size: 12px;
     }
-    h3 { margin: 0 0 8px; font-size: 14px; color: #60a5fa; }
+    h3 { margin: 0 0 8px; font-size: 13px; color: #f4f4f5; display: flex; justify-content: space-between; align-items: center; }
+    .sub-tag { font-size: 10px; color: #a1a1aa; font-weight: 500; }
     .card {
-      background: #1c2028;
-      border: 1px solid #2b313c;
+      background: #111113;
+      border: 1px solid #27272a;
       border-radius: 8px;
       padding: 10px;
-      margin-bottom: 10px;
+      margin-bottom: 8px;
     }
     .row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; gap: 6px; }
-    .label { color: #8b949e; }
-    .ok { color: #48bb78; font-weight: 600; }
-    .warn { color: #ecc94b; font-weight: 600; }
+    .label { color: #a1a1aa; }
+    .ok { color: #4ade80; font-weight: 600; }
+    .warn { color: #facc15; font-weight: 600; }
     .err { color: #f87171; font-weight: 600; }
+    .info { color: #93c5fd; font-weight: 600; }
     input, select, textarea {
       width: 100%;
       box-sizing: border-box;
-      background: #0f1115;
-      color: #e6edf3;
-      border: 1px solid #2b313c;
+      background: #09090b;
+      color: #f4f4f5;
+      border: 1px solid #27272a;
       border-radius: 6px;
       padding: 6px 8px;
-      font-size: 12px;
+      font-size: 11px;
     }
     textarea {
-      height: 56px;
+      height: 50px;
       resize: vertical;
-      margin-bottom: 8px;
+      margin-bottom: 6px;
     }
     .grid2 {
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 6px;
-      margin-bottom: 8px;
+      margin-bottom: 6px;
+    }
+    .grid3 {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 5px;
+      margin-bottom: 0;
     }
     button {
       width: 100%;
-      padding: 8px;
-      border: none;
+      padding: 7px 6px;
+      border: 1px solid #3f3f46;
       border-radius: 6px;
-      background: #2563eb;
-      color: #fff;
+      background: #18181b;
+      color: #f4f4f5;
       font-weight: 600;
       cursor: pointer;
-      font-size: 12px;
+      font-size: 11px;
+      transition: background 0.15s, border-color 0.15s;
     }
-    button:hover { background: #1d4ed8; }
-    button:disabled { opacity: 0.6; cursor: not-allowed; }
-    .btn-master { background: #1d4ed8; }
-    .btn-master:hover { background: #1e40af; }
-    .btn-sub { background: #0f766e; }
-    .btn-sub:hover { background: #115e59; }
+    button:hover { background: #27272a; border-color: #52525b; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-mini { width: auto; padding: 3px 7px; font-size: 10px; font-weight: 500; }
+    .btn-coord { background: #1d4ed8; border-color: #2563eb; }
+    .btn-coord:hover { background: #1e40af; }
+    .btn-worker { background: #0f766e; border-color: #14b8a6; }
+    .btn-worker:hover { background: #115e59; }
+    .btn-verify { background: #6d28d9; border-color: #7c3aed; }
+    .btn-verify:hover { background: #5b21b6; }
+    .btn-danger:hover { background: rgba(239, 68, 68, 0.2); border-color: #ef4444; color: #fca5a5; }
     .role-status {
       font-size: 11px;
       color: #cbd5e1;
       margin-top: 6px;
-      min-height: 15px;
+      min-height: 14px;
     }
-    pre {
-      margin: 8px 0 0;
-      padding: 8px;
-      background: #0f1115;
+    .task-list, .board-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      max-height: 120px;
+      overflow-y: auto;
+    }
+    .mini-item {
+      background: #09090b;
+      border: 1px solid #27272a;
       border-radius: 6px;
-      font-size: 11px;
+      padding: 6px 7px;
+      font-size: 10.5px;
+      line-height: 1.35;
+    }
+    .mini-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 2px;
+    }
+    .pill {
+      display: inline-block;
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 9.5px;
+      font-weight: 600;
+      border: 1px solid #3f3f46;
+      background: #18181b;
+      color: #d4d4d8;
+    }
+    .pill.verified, .pill.done { border-color: #16a34a; color: #4ade80; }
+    .pill.awaiting_verify, .pill.verifying { border-color: #7c3aed; color: #c4b5fd; }
+    .pill.in_progress, .pill.retrying { border-color: #2563eb; color: #93c5fd; }
+    .pill.blocked, .pill.failed { border-color: #dc2626; color: #fca5a5; }
+    .empty { color: #71717a; font-size: 10.5px; }
+    pre {
+      margin: 6px 0 0;
+      padding: 7px;
+      background: #09090b;
+      border: 1px solid #27272a;
+      border-radius: 6px;
+      font-size: 10.5px;
       white-space: pre-wrap;
-      max-height: 130px;
+      max-height: 100px;
       overflow-y: auto;
       color: #cbd5e1;
     }
   </style>
 </head>
 <body>
-  <h3>REV Gemini Web-to-API Bridge</h3>
+  <h3>
+    <span>REV Gemini Swarm Bridge</span>
+    <span class="sub-tag">Coordinator · Worker · Verifier</span>
+  </h3>
   <div class="card" id="statusCard">Đang kiểm tra trạng thái...</div>
 
   <div class="card">
-    <div class="row" style="margin-bottom:8px;">
-      <strong style="color:#93c5fd;">Swarm Role (Tab hiện tại)</strong>
-      <label style="font-size:11px;color:#94a3b8;display:flex;align-items:center;gap:4px;cursor:pointer;">
+    <div class="row" style="margin-bottom:6px;">
+      <strong style="color:#e4e4e7;">Swarm Role (Tab hiện tại)</strong>
+      <label style="font-size:10.5px;color:#a1a1aa;display:flex;align-items:center;gap:4px;cursor:pointer;">
         <input id="chkMasterLoop" type="checkbox" style="width:auto;" checked /> Auto-wake
       </label>
     </div>
     <div class="grid2">
-      <input id="subName" type="text" placeholder="Tên sub-agent (vd: sub-1)" value="sub-1" />
+      <input id="subName" type="text" placeholder="Tên agent (vd: worker-1)" value="worker-1" />
       <select id="subRole">
         <option value="qa">qa</option>
         <option value="omniroute">omniroute</option>
         <option value="rev-browser">rev-browser</option>
         <option value="extension">extension</option>
+        <option value="verifier">verifier</option>
         <option value="general">general</option>
       </select>
     </div>
-    <div class="grid2" style="margin-bottom:0;">
-      <button id="btnSetMaster" class="btn-master">Set Master</button>
-      <button id="btnSetSub" class="btn-sub">Set Sub-Agent</button>
+    <div class="grid3">
+      <button id="btnSetMaster" class="btn-coord" title="Đặt tab làm Coordinator (Host)">Coordinator</button>
+      <button id="btnSetSub" class="btn-worker" title="Đặt tab làm Worker (Sub-agent)">Worker</button>
+      <button id="btnSetVerifier" class="btn-verify" title="Đặt tab làm Verifier độc lập">Verifier</button>
     </div>
     <div id="roleStatus" class="role-status"></div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="margin-bottom:6px;">
+      <strong style="color:#e4e4e7;">Goal / DoD &amp; Tasks</strong>
+      <div style="display:flex;gap:4px;">
+        <button id="btnRefreshSwarm" class="btn-mini">Refresh</button>
+        <button id="btnResetSwarm" class="btn-mini btn-danger">Reset</button>
+      </div>
+    </div>
+    <div id="tasksList" class="task-list">
+      <div class="empty">Chưa có task nào.</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="margin-bottom:6px;">
+      <strong style="color:#e4e4e7;">Shared Message Board</strong>
+      <span id="boardMeta" class="sub-tag">seq: 0</span>
+    </div>
+    <div id="boardList" class="board-list">
+      <div class="empty">Chưa có tin nhắn nào.</div>
+    </div>
   </div>
 
   <div class="card">
@@ -117,15 +196,15 @@
     <pre id="output">Chưa có kết quả test.</pre>
   </div>
 
-  <div class="card">
+  <div class="card" style="margin-bottom:0;">
     <div class="row" style="margin-bottom:6px;">
-      <strong style="color:#93c5fd;">Console Log (Extension + Bridge)</strong>
+      <strong style="color:#e4e4e7;">Console Log</strong>
       <div style="display:flex;gap:4px;">
-        <button id="btnRefreshLogs" style="width:auto;padding:4px 8px;background:#334155;">Refresh</button>
-        <button id="btnClearLogs" style="width:auto;padding:4px 8px;background:#475569;">Clear</button>
+        <button id="btnRefreshLogs" class="btn-mini">Refresh</button>
+        <button id="btnClearLogs" class="btn-mini">Clear</button>
       </div>
     </div>
-    <pre id="consoleLog" style="margin-top:0;max-height:150px;">Đang tải log...</pre>
+    <pre id="consoleLog" style="margin-top:0;max-height:110px;">Đang tải log...</pre>
   </div>
   <script src="popup.js"></script>
 </body>

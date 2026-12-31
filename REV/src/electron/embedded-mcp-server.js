@@ -9,10 +9,17 @@ const { registerRevBrowserTools, REV_MCP_INSTRUCTIONS } = require('../rev-mcp-to
 const { registerAgentIdeTools } = require('../agent-ide-tools');
 const { registerOfficeTools } = require('../office-tools');
 const { registerMediaAssetTools } = require('../media-asset-tools');
+const { registerArmorTools } = require('../armor-tools');
 const { instrumentServer } = require('../platform/mcp-gateway');
 const { workspace } = require('../platform/workspace');
 const { checkForUpdates, getDownloadProgress, downloadAndLaunchUpdate, applyLightweightUpdate, gitPullUpdate } = require('./github-updater');
-const { getComponentsStatus, startInstallComponents, setOnMuseUpdated } = require('./component-manager');
+const {
+  getComponentsStatus,
+  startInstallComponents,
+  uninstallComponent,
+  resolveNgrokBin,
+  setOnMuseUpdated,
+} = require('./component-manager');
 
 let __museStudioCache;
 let __museStudioError = null;
@@ -63,16 +70,7 @@ function getOptionalMuseStudio() {
 }
 
 function findNgrokBin() {
-  const localApp = process.env.LOCALAPPDATA || '';
-  const candidates = [
-    path.join(localApp, 'Microsoft', 'WinGet', 'Packages', 'Ngrok.Ngrok_Microsoft.Winget.Source_8wekyb3d8bbwe', 'ngrok.exe'),
-    path.join(localApp, 'Microsoft', 'WinGet', 'Links', 'ngrok.exe'),
-    path.join(workspace.paths.root, 'REV', 'tools', 'ngrok.exe'),
-  ];
-  for (const c of candidates) {
-    if (c && fs.existsSync(c)) return c;
-  }
-  return 'ngrok';
+  return resolveNgrokBin() || 'ngrok';
 }
 
 function readSavedNgrokToken() {
@@ -89,6 +87,8 @@ function readSavedNgrokToken() {
 async function getNgrokStatus() {
   const token = readSavedNgrokToken();
   const maskedToken = token ? `${token.slice(0, 6)}...${token.slice(-4)}` : '';
+  const binPath = resolveNgrokBin();
+  const installed = Boolean(binPath);
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 1500);
@@ -99,6 +99,8 @@ async function getNgrokStatus() {
       const t = (data.tunnels || []).find((x) => String(x.public_url || '').startsWith('https://'));
       if (t) {
         return {
+          installed: true,
+          binPath: binPath || '',
           running: true,
           publicUrl: t.public_url,
           mcpUrl: `${t.public_url}/mcp`,
@@ -113,6 +115,8 @@ async function getNgrokStatus() {
     /* ngrok not running */
   }
   return {
+    installed,
+    binPath: binPath || '',
     running: false,
     publicUrl: '',
     mcpUrl: '',
@@ -128,7 +132,7 @@ function saveNgrokToken(token) {
   const tokenFile = path.join(workspace.paths.userDataDir, 'ngrok-token.txt');
   fs.mkdirSync(path.dirname(tokenFile), { recursive: true });
   fs.writeFileSync(tokenFile, clean, 'utf8');
-  if (clean) {
+  if (clean && resolveNgrokBin()) {
     execFileSync(findNgrokBin(), ['config', 'add-authtoken', clean], { windowsHide: true, timeout: 10000 });
   }
 }
@@ -136,6 +140,13 @@ function saveNgrokToken(token) {
 async function restartNgrokTunnel(port, newToken = '') {
   if (newToken && String(newToken).trim()) {
     saveNgrokToken(newToken);
+  }
+  const resolved = resolveNgrokBin();
+  if (!resolved) {
+    return {
+      ...(await getNgrokStatus()),
+      error: 'Chưa cài đặt ngrok. Hãy bấm cài đặt component "ngrok Tunnel" ở mục Components.',
+    };
   }
   try {
     if (process.platform === 'win32') {
@@ -145,7 +156,7 @@ async function restartNgrokTunnel(port, newToken = '') {
     /* not running */
   }
   await new Promise((r) => setTimeout(r, 700));
-  const proc = spawn(findNgrokBin(), ['http', String(port), '--log=stdout'], {
+  const proc = spawn(resolved, ['http', String(port), '--log=stdout'], {
     detached: true,
     stdio: 'ignore',
     windowsHide: true,
@@ -251,8 +262,9 @@ class EmbeddedMcpServer {
     try {
       registerOfficeTools(server, { z });
       registerMediaAssetTools(server, { z });
+      registerArmorTools(server);
     } catch (err) {
-      console.warn('[embedded-mcp] registerOfficeTools failed:', err?.message || err);
+      console.warn('[embedded-mcp] registerOfficeTools/ArmorTools failed:', err?.message || err);
     }
 
     // Always register built-in RE tool layers (Static PE, Cheat Engine, x64dbg, UnpackThemida)
@@ -444,6 +456,18 @@ class EmbeddedMcpServer {
           }
           return;
         }
+        if (req.method === 'POST' && pathname === '/api/components/uninstall') {
+          try {
+            const body = await readJsonBody(req);
+            const out = await uninstallComponent(body.id);
+            res.writeHead(out.ok ? 200 : 400, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify(out));
+          } catch (err) {
+            res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: err?.message || String(err) }));
+          }
+          return;
+        }
 
         // Optional Muse Studio Component (/muse UI + /api/muse/*)
         if (pathname === '/muse' || pathname === '/muse/' || pathname.startsWith('/api/muse')) {
@@ -458,6 +482,84 @@ class EmbeddedMcpServer {
         }
 
         // YouTube Auto-Post Management Dashboard + REST API
+        if (req.method === 'GET' && pathname === '/armor') {
+          const htmlPath = path.join(__dirname, 'ui', 'armor-dashboard.html');
+          try {
+            const html = fs.readFileSync(htmlPath, 'utf8');
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+            res.end(html);
+          } catch (err) {
+            res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+            res.end(`Failed to load Armor Dashboard: ${err?.message || err}`);
+          }
+          return;
+        }
+
+        if (pathname.startsWith('/api/armor/')) {
+          const am = global.__REV_ARMOR_MANAGER__;
+          if (!am) {
+            res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'ArmorManager unavailable' }));
+            return;
+          }
+          try {
+            if (req.method === 'GET' && pathname === '/api/armor/status') {
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify(await am.getStatus()));
+              return;
+            }
+            if (req.method === 'GET' && pathname === '/api/armor/config') {
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify(am.getConfig()));
+              return;
+            }
+            if (req.method === 'GET' && pathname === '/api/armor/logs') {
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify(am.getLogs()));
+              return;
+            }
+            const body = req.method === 'POST' ? await readJsonBody(req) : {};
+            if (req.method === 'POST' && pathname === '/api/armor/config') {
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify(am.updateConfig(body || {})));
+              return;
+            }
+            if (req.method === 'POST' && pathname === '/api/armor/divert') {
+              const st = body?.action === 'stop' ? await am.stopDivert() : await am.startDivert();
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify(st));
+              return;
+            }
+            if (req.method === 'POST' && pathname === '/api/armor/hud') {
+              const st = body?.action === 'stop' ? await am.stopHud() : await am.startHud();
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify(st));
+              return;
+            }
+            if (req.method === 'POST' && pathname === '/api/armor/test-providers') {
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify(await am.testProviders()));
+              return;
+            }
+            if (req.method === 'POST' && pathname === '/api/armor/cli') {
+              const args = Array.isArray(body?.args) ? body.args : [];
+              const result = body?.target === 'trae' ? await am.runTraeCli(args) : await am.runCli(args);
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify(result));
+              return;
+            }
+            if (req.method === 'POST' && pathname === '/api/armor/logs/clear') {
+              res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify(am.clearLogs()));
+              return;
+            }
+          } catch (err) {
+            res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: err?.message || String(err) }));
+            return;
+          }
+        }
+
         if (req.method === 'GET' && pathname === '/youtube') {
           const htmlPath = path.join(__dirname, 'ui', 'youtube-dashboard.html');
           try {

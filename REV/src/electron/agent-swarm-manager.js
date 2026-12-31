@@ -58,7 +58,7 @@ const PROVIDER_DEFS = {
       'rich-textarea .ql-editor[contenteditable="true"], .ql-editor[role="textbox"][contenteditable="true"], div[role="textbox"][contenteditable="true"]',
     composerHostSelector: 'rich-textarea, .input-area, [class*="input-box"], [class*="chat-input"], [class*="composer"]',
     sendSelector:
-      'gem-icon-button button[aria-label*="Send" i], gem-icon-button button[aria-label*="Gửi" i], button[aria-label="Send message" i], button[aria-label="Gửi tin nhắn" i], button.send-button, button[data-test-id="send-button"], .input-area-container button[aria-label*="Send" i], .input-area-container button[aria-label*="Gửi" i], input-container button[aria-label*="Send" i], input-container button[aria-label*="Gửi" i]',
+      'button[aria-label="Send message" i], button[aria-label="Gửi tin nhắn" i], gem-icon-button.send-button button, button.send-button, button[data-test-id="send-button"], .input-area-container button[aria-label*="Send" i], .input-area-container button[aria-label*="Gửi" i], input-container button[aria-label*="Send" i], input-container button[aria-label*="Gửi" i], gem-icon-button button[aria-label*="Send" i], gem-icon-button button[aria-label*="Gửi" i]',
     stopSelector: 'button[aria-label*="Stop" i], button[aria-label*="Dừng" i]',
     responseSelector: 'model-response',
     extractSelector: '.markdown, message-content',
@@ -192,21 +192,53 @@ function responseJs(cfg) {
     const __revExtract = (el) => {
       if (!el) return '';
       const md = el.querySelector(${JSON.stringify(cfg.extractSelector)}) || el;
+      const cleanJsonBlocks = [];
+      md.querySelectorAll('pre code, pre').forEach((node) => {
+        const raw = (node.textContent || '').trim();
+        if (!raw || raw[0] !== '{' || !raw.includes('status')) return;
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && ('status' in parsed || 'self_check_passed' in parsed)) {
+            cleanJsonBlocks.push(JSON.stringify(parsed));
+          }
+        } catch {}
+      });
       const clone = md.cloneNode(true);
       clone.querySelectorAll('button, svg, mat-icon, .code-block-decoration, .follow-up-chips, [data-test-id*="suggested"], .copy-response-button').forEach((x) => x.remove());
-      return (clone.innerText || clone.textContent || '').trim();
+      const baseText = (clone.innerText || clone.textContent || '').trim();
+      if (cleanJsonBlocks.length > 0) {
+        const lastJson = cleanJsonBlocks[cleanJsonBlocks.length - 1];
+        if (!baseText.includes(lastJson)) {
+          return (baseText ? baseText + '\\n\\n' : '') + '\`\`\`json\\n' + lastJson + '\\n\`\`\`';
+        }
+      }
+      return baseText;
     };
   `;
 }
 
 function sendJs(cfg) {
   return `
+    const __revIsExcludedSendBtn = (b) => {
+      if (!b || b.tagName !== 'BUTTON') return true;
+      if (b.closest('bard-sidenav, side-nav, conversations-list, .conversation-items-container, [role="navigation"], nav')) return true;
+      const lbl = (b.getAttribute('aria-label') || '').toLowerCase();
+      if (
+        lbl.includes('feedback') ||
+        lbl.includes('phản hồi') ||
+        lbl.includes('stop') ||
+        lbl.includes('dừng') ||
+        lbl.includes('more options') ||
+        lbl.includes('tùy chọn')
+      ) {
+        return true;
+      }
+      return false;
+    };
     const __revTrySend = () => {
       const candidates = document.querySelectorAll(${JSON.stringify(cfg.sendSelector)});
       for (const b of candidates) {
-        if (!b || b.tagName !== 'BUTTON') continue;
-        const lbl = (b.getAttribute('aria-label') || '').toLowerCase();
-        if (lbl.includes('feedback') || lbl.includes('phản hồi') || lbl.includes('stop') || lbl.includes('dừng')) continue;
+        if (__revIsExcludedSendBtn(b)) continue;
         if (b.disabled || b.getAttribute('aria-disabled') === 'true') continue;
         if (b.offsetParent === null && b.getClientRects().length === 0) continue;
         b.click();
@@ -295,7 +327,261 @@ function buildPeerPrompt(agent, task, scope) {
 }
 
 const REV_SRC_DIR = path.join(workspace.appDir, 'src');
+const SWARM_ROLES = ['coordinator', 'worker', 'verifier'];
+const SWARM_TASK_ACTIVE_STATUSES = new Set(['pending', 'in_progress', 'retrying', 'awaiting_verify', 'verifying']);
+
+function normalizeSwarmRole(role) {
+  const lower = String(role || '').trim().toLowerCase();
+  if (
+    lower === 'coordinator' ||
+    lower === 'master' ||
+    lower === 'master-agent' ||
+    lower === 'master_agent' ||
+    lower === 'host'
+  ) {
+    return 'coordinator';
+  }
+  if (
+    lower === 'verifier' ||
+    lower === 'reviewer' ||
+    lower === 'qa' ||
+    lower === 'code-reviewer' ||
+    lower === 'auditor'
+  ) {
+    return 'verifier';
+  }
+  return 'worker';
+}
+
+function clampMaxRounds(value, fallback = 3) {
+  const n = Number(value);
+  if (Number.isNaN(n) || n <= 0) return fallback;
+  return Math.max(1, Math.min(5, Math.floor(n)));
+}
+
+function normalizeOwnedFiles(ownedFiles) {
+  const rawList = Array.isArray(ownedFiles)
+    ? ownedFiles
+    : typeof ownedFiles === 'string'
+      ? ownedFiles.split(/[,;\r\n]+/)
+      : [];
+  const seen = new Set();
+  const result = [];
+  for (const item of rawList) {
+    const display = String(item || '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
+    if (!display) continue;
+    const key = display.replace(/\/+$/, '').toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(display);
+    }
+  }
+  return result;
+}
+
+function ownedFileKey(filePath) {
+  return String(filePath || '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '')
+    .replace(/\/+$/, '')
+    .toLowerCase();
+}
+
+function sanitizeJsonViewerText(text) {
+  const noiseLineRe = /^(?:JSON|Tree|Code|Copy\s+path|Copy\s+value|Copy\s+code|Copy|Collapse(?:\s+all)?|Expand(?:\s+all)?|Download)$/i;
+  const cleanedLines = String(text || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !noiseLineRe.test(line));
+  // Gemini's Tree viewer splits keys, colons, values, and punctuation onto separate lines;
+  // also quote bare identifier keys (e.g. `status` followed by `:`) before JSON.parse.
+  const joined = cleanedLines
+    .join('\n')
+    .replace(/(^|[\{,\n]\s*)([A-Za-z_][A-Za-z0-9_]*)(\s*:)/gm, '$1"$2"$3')
+    .replace(/,\s*([\}\]])/g, '$1');
+  return joined;
+}
+
+function tryParseContractJson(candidateText) {
+  try {
+    const candidate = JSON.parse(String(candidateText || '').trim());
+    if (candidate && typeof candidate === 'object' && ('status' in candidate || 'self_check_passed' in candidate)) {
+      return candidate;
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+function extractBalancedJsonObjects(text) {
+  const results = [];
+  const str = String(text || '');
+  for (let i = 0; i < str.length; i++) {
+    if (str[i] !== '{') continue;
+    let depth = 0;
+    let inString = false;
+    let escape = false;
+    for (let j = i; j < str.length; j++) {
+      const ch = str[j];
+      if (inString) {
+        if (escape) {
+          escape = false;
+        } else if (ch === '\\') {
+          escape = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === '{') {
+        depth += 1;
+      } else if (ch === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          results.push(str.slice(i, j + 1));
+          break;
+        }
+      }
+    }
+  }
+  return results;
+}
+
+function parseWorkerContract(rawText) {
+  if (!rawText) return null;
+  let obj = null;
+  if (typeof rawText === 'object') {
+    obj = rawText;
+  } else {
+    const text = String(rawText);
+    const fencedMatches = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)];
+    for (let i = fencedMatches.length - 1; i >= 0; i--) {
+      obj = tryParseContractJson(fencedMatches[i][1]);
+      if (obj) break;
+      const sanitizedFence = sanitizeJsonViewerText(fencedMatches[i][1]);
+      obj = tryParseContractJson(sanitizedFence);
+      if (obj) break;
+    }
+    if (!obj) {
+      const balanced = extractBalancedJsonObjects(text);
+      for (let i = balanced.length - 1; i >= 0; i--) {
+        obj = tryParseContractJson(balanced[i]);
+        if (obj) break;
+      }
+    }
+    if (!obj) {
+      const sanitized = sanitizeJsonViewerText(text);
+      const balanced = extractBalancedJsonObjects(sanitized);
+      for (let i = balanced.length - 1; i >= 0; i--) {
+        obj = tryParseContractJson(balanced[i]);
+        if (obj) break;
+      }
+    }
+  }
+  if (!obj || typeof obj !== 'object') return null;
+  const rawStatus = String(obj.status || 'incomplete').trim().toLowerCase();
+  const status = rawStatus === 'done' || rawStatus === 'blocked' || rawStatus === 'incomplete' ? rawStatus : 'incomplete';
+  return {
+    status,
+    goal: String(obj.goal || '').trim(),
+    self_check_passed: Boolean(obj.self_check_passed),
+    round: Number(obj.round) > 0 ? Math.floor(Number(obj.round)) : 1,
+    max_rounds: clampMaxRounds(obj.max_rounds, 3),
+    files_changed: Array.isArray(obj.files_changed)
+      ? obj.files_changed.map((f) => String(f || '').trim()).filter(Boolean)
+      : [],
+    summary: String(obj.summary || '').trim(),
+    blockers: Array.isArray(obj.blockers)
+      ? obj.blockers.map((b) => String(b || '').trim()).filter(Boolean)
+      : [],
+  };
+}
+
+function buildGoalGatedWorkerPrompt({ task, round = 1, maxRounds = 3, feedback = '' } = {}) {
+  const goalText = String(task?.goal || task?.title || task?.task || '').trim();
+  const dodList = Array.isArray(task?.dod)
+    ? task.dod.map((d) => String(d).trim()).filter(Boolean)
+    : String(task?.dod || '').trim()
+      ? [String(task.dod).trim()]
+      : [];
+  const dodText = dodList.map((d, i) => `${i + 1}. ${d}`).join('\n');
+  const owned = normalizeOwnedFiles(task?.ownedFiles);
+  const ownedBlock = owned.length > 0 ? owned.map((f) => `- ${f}`).join('\n') : '(no strict file restriction specified)';
+  const roundNum = Math.max(1, Math.floor(Number(round) || 1));
+  const maxNum = clampMaxRounds(maxRounds, 3);
+  const assignee = String(task?.assignee || 'worker').trim();
+
+  const lines = [
+    `[GOAL-GATED WORKER TASK - Round ${roundNum}/${maxNum}] Task ID: ${task?.id || 'task'}`,
+    `Title: ${task?.title || goalText}`,
+    '',
+    '[STEP 1 - GOAL & DEFINITION OF DONE]',
+    `Goal: ${goalText}`,
+    dodText ? `DoD:\n${dodText}` : 'DoD: Complete the assigned goal cleanly with concrete verification evidence.',
+    '',
+    '[OWNED FILES (SCOPE ISOLATION)]',
+    ownedBlock,
+    '',
+    '[ASSIGNED WORK]',
+    String(task?.task || goalText).trim(),
+  ];
+
+  if (feedback && String(feedback).trim()) {
+    lines.push('', '[PREVIOUS ROUND / VERIFIER FEEDBACK - FIX THESE FIRST]', String(feedback).trim());
+  }
+
+  lines.push(
+    '',
+    '[NATIVE MCP GOAL WORKFLOW (NO RAW JSON IN CHAT)]',
+    `1. Call MCP goal_create({ objective: ${JSON.stringify(goalText)}, acceptance_criteria: ${JSON.stringify(dodList)}, max_rounds: ${maxNum}, assigned_agent: ${JSON.stringify(assignee)} }) — or read goal_status if this goal already exists.`,
+    '2. Execute the real work strictly within Owned Files using @Rev Unified MCP tools (list_dir, read_file, edit_file, run_command, etc.).',
+    `3. Self-check using MCP goal_grade (verdict: "PASS" | "REVISE" | "FAIL" | "BLOCKED"). If not PASS and round < ${maxNum}, call goal_round and keep fixing until PASS or max_rounds.`,
+    '4. ONLY after the MCP goal is PASS (or BLOCKED), reply in clean, concise plain Vietnamese or English text summarizing:',
+    '   - Đã làm gì (what was done)',
+    '   - File đã sửa (files changed)',
+    '   - Bằng chứng test/verify (test evidence)',
+    '   - Blockers (nếu có)',
+    '   Do NOT emit raw JSON blobs in chat.'
+  );
+  return lines.join('\n');
+}
+
+function buildVerifierPrompt(task, contract) {
+  const goalText = String(task?.goal || task?.title || '').trim();
+  const dodText = Array.isArray(task?.dod)
+    ? task.dod.map((d, i) => `${i + 1}. ${String(d).trim()}`).filter(Boolean).join('\n')
+    : String(task?.dod || '').trim();
+  const owned = normalizeOwnedFiles(task?.ownedFiles);
+  return [
+    `[INDEPENDENT VERIFIER REVIEW] Task ID: ${task?.id || 'task'}`,
+    'You are the independent VERIFIER. Review ONLY the Goal/DoD and the worker final contract below (no draft transcript).',
+    '',
+    `Goal: ${goalText}`,
+    dodText ? `DoD:\n${dodText}` : 'DoD: All requested changes implemented and verified.',
+    owned.length > 0 ? `Owned Files:\n${owned.map((f) => `- ${f}`).join('\n')}` : '',
+    '',
+    '[FINAL WORKER CONTRACT]',
+    '```json',
+    JSON.stringify(contract || task?.lastContract || {}, null, 2),
+    '```',
+    '',
+    'Respond clearly with VERDICT: PASS or VERDICT: FAIL, followed by concise concrete feedback.',
+  ]
+    .filter((line) => line !== undefined)
+    .join('\n');
+}
+
 const ROLE_PRESETS = {
+  coordinator:
+    'You are the Swarm Coordinator (Host). Decompose goals into isolated worker subtasks with explicit Goal/DoD and ownedFiles, monitor the Shared Message Board, review verifier outcomes, and produce the final fan-in summary.',
+  worker:
+    'You are a Goal-Gated Swarm Worker. Stay strictly within your ownedFiles, complete the task, run your mandatory Self-Check ("Đã đạt đúng Goal / DoD chưa?"), and emit the final Structured Contract JSON only when done or blocked.',
+  verifier:
+    'You are the Independent Swarm Verifier. Review ONLY the task Goal/DoD, ownedFiles, and the worker final Structured Contract JSON. Output PASS only when every criterion is concretely satisfied; otherwise output FAIL with targeted fix feedback.',
   omniroute: `You are the OmniRoute Specialist Sub-Agent. Focus on ${workspace.componentDir(
     'omniroute'
   )} (open-sse executors, provider validation, Next.js API routes, combos, streaming). Use Rev Agent Ide MCP tools to inspect, edit, and verify.`,
@@ -358,6 +644,11 @@ class AgentSwarmManager {
     this.omniRouteManager = omniRouteManager || null;
     this.agents = new Map(); // name -> agent state
     this.goals = new Map(); // goalId -> durable goal state
+    this.roles = [...SWARM_ROLES];
+    this.swarmTasks = new Map(); // taskId -> goal-gated swarm task
+    this.board = []; // ordered Shared Message Board entries
+    this._boardSeq = 0;
+    this._maxBoardEntries = 500;
     const rawUserDataDir = this.tabManager?.userDataDir || process.env.REV_USER_DATA_DIR || '';
     const goalsBaseDir = rawUserDataDir
       ? path.resolve(rawUserDataDir)
@@ -986,7 +1277,7 @@ class AgentSwarmManager {
     // Give React-based composers (Qwen, z.ai) a natural human-like pause before clicking Send.
     await delay(550 + Math.floor(Math.random() * 450));
     let sendClicks = 0;
-    const maxSendClicks = 2;
+    const maxSendClicks = 3;
     while (Date.now() < deadline) {
       try {
         const preState = await this.tabManager.evaluate(verifyJs, tabId);
@@ -1001,8 +1292,11 @@ class AgentSwarmManager {
           continue;
         }
         const win = this.tabManager.mainWindow;
+        // On Gemini, prefer direct DOM btn.click() so unfocused/overlay states never drop the click.
+        // On other providers, try sendInputEvent once first, then always fall back to direct DOM btn.click().
         const canHumanClick = Boolean(
-          sendClicks === 0 &&
+          cfg.id !== 'gemini' &&
+            sendClicks === 0 &&
             tabId === this.tabManager.activeTabId &&
             win &&
             !win.isDestroyed() &&
@@ -1024,9 +1318,7 @@ class AgentSwarmManager {
           if (__useHumanClick) {
             const __sendCandidates = document.querySelectorAll(${JSON.stringify(cfg.sendSelector)});
             for (const b of __sendCandidates) {
-              if (!b || b.tagName !== 'BUTTON') continue;
-              const lbl = (b.getAttribute('aria-label') || '').toLowerCase();
-              if (lbl.includes('feedback') || lbl.includes('phản hồi') || lbl.includes('stop') || lbl.includes('dừng')) continue;
+              if (__revIsExcludedSendBtn(b)) continue;
               if (b.disabled || b.getAttribute('aria-disabled') === 'true') continue;
               const r = b.getBoundingClientRect();
               if (r && r.width > 0 && r.height > 0) {
@@ -1038,12 +1330,37 @@ class AgentSwarmManager {
               }
             }
           }
-          if (__revTrySend()) return 'clicked';
+          ${
+            cfg.id === 'gemini'
+              ? `const __gemEd = __revComposer();
+          if (__gemEd) {
+            __gemEd.focus();
+            __gemEd.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: '' }));
+            __gemEd.dispatchEvent(new Event('change', { bubbles: true }));
+          }`
+              : ''
+          }
+          const __sentClick = __revTrySend();
+          ${
+            cfg.supportsEnterFallback
+              ? `if (${JSON.stringify(sendClicks >= 1)}) {
+            const __retryEd = __revComposer();
+            if (__retryEd && __revComposerText(__retryEd).length > 0) {
+              __retryEd.focus();
+              __retryEd.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+              __retryEd.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+              if (!__sentClick) return 'enter';
+            }
+          }`
+              : ''
+          }
+          if (__sentClick) return 'clicked';
           ${
             cfg.supportsEnterFallback
               ? `const ed = __revComposer();
           if (ed) {
-            ed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+            ed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+            ed.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
             return 'enter';
           }`
               : ''
@@ -1686,6 +2003,9 @@ class AgentSwarmManager {
       // 1. Always auto-approve Rev Agent Ide permission prompts on ALL Gemini tabs (Master + Sub-Agents)
       await this._autoApproveAllGeminiTabs();
 
+      // 1b. Immediately sync active swarm tasks with finalized MCP goals (PASS / BLOCKED)
+      await this._syncActiveSwarmTasksWithGoals({ autoDispatch: true });
+
       if (!this.loopConfig.enabled) return;
 
       // 2. Retry any pending REV Browser master wake prompt if master tab is now idle & not typing.
@@ -1751,7 +2071,32 @@ class AgentSwarmManager {
           agent._notifiedTurn = agent.turns;
           agent._reportedAssignId = agent.assignedAt || turnKey;
           this._attachEvidenceToActiveGoals(info, agent.lastResponse || '');
-          completedNow.push(info);
+          let skipMasterWake = false;
+          if (agent.activeTaskId && this.swarmTasks.has(agent.activeTaskId)) {
+            const taskId = agent.activeTaskId;
+            try {
+              const submitRes = await this.submitTaskResult({
+                taskId,
+                text: agent.lastResponse || '',
+                isError: info.status === 'error',
+                errorText: agent.lastError || '',
+                autoDispatch: true,
+              });
+              if (submitRes?.action === 'retrying') {
+                // Keep activeTaskId so the auto-nudged round continues to be tracked
+                agent.activeTaskId = taskId;
+                skipMasterWake = true;
+              } else {
+                agent.activeTaskId = null;
+              }
+            } catch (err) {
+              safeLog('warn', `[REV Swarm] submitTaskResult failed for "${taskId}":`, err?.message || String(err));
+              agent.activeTaskId = null;
+            }
+          }
+          if (!skipMasterWake) {
+            completedNow.push(info);
+          }
         }
       }
 
@@ -2225,6 +2570,7 @@ class AgentSwarmManager {
     const agent = {
       name: id,
       role: String(role || 'general'),
+      swarmRole: normalizeSwarmRole(role),
       roleKey,
       roleSource,
       provider: providerId,
@@ -2572,6 +2918,7 @@ class AgentSwarmManager {
     return {
       name: agent.name,
       role: agent.role,
+      swarmRole: agent.swarmRole || normalizeSwarmRole(agent.role),
       roleSource: agent.roleSource || null,
       specialist: agent.roleKey || null,
       provider: agent.provider || this._getTabProvider(agent.tabId),
@@ -2652,6 +2999,615 @@ class AgentSwarmManager {
     return roleLibrary.listRoles({ query, category, limit });
   }
 
+  // =========================================================================
+  // Antigravity-style Coordinator - Worker - Verifier Swarm + Message Board
+  // =========================================================================
+
+  postBoardMessage({
+    from = 'coordinator',
+    to = 'all',
+    taskId = null,
+    type = 'message',
+    status = null,
+    contract = null,
+    text = '',
+  } = {}) {
+    this._boardSeq += 1;
+    const entry = {
+      seq: this._boardSeq,
+      ts: new Date().toISOString(),
+      from: String(from || 'coordinator').trim(),
+      to: String(to || 'all').trim(),
+      taskId: taskId ? String(taskId).trim() : null,
+      type: String(type || 'message').trim(),
+      status: status ? String(status).trim() : null,
+      contract: contract && typeof contract === 'object' ? contract : null,
+      text: String(text || '').trim(),
+    };
+    this.board.push(entry);
+    if (this.board.length > this._maxBoardEntries) {
+      this.board = this.board.slice(-this._maxBoardEntries);
+    }
+    return entry;
+  }
+
+  getBoard({ since = 0, limit = 50 } = {}) {
+    const sinceSeq = Math.max(0, Number(since) || 0);
+    const maxItems = Math.max(1, Math.min(500, Math.floor(Number(limit) || 50)));
+    let messages;
+    if (sinceSeq > 0) {
+      messages = this.board.filter((m) => m.seq > sinceSeq).slice(0, maxItems);
+    } else {
+      messages = this.board.slice(-maxItems);
+    }
+    return {
+      ok: true,
+      seq: this._boardSeq,
+      count: messages.length,
+      messages,
+    };
+  }
+
+  clearBoard() {
+    this.board = [];
+    this._boardSeq = 0;
+    return { ok: true, seq: 0, count: 0 };
+  }
+
+  detectOwnershipConflicts(ownedFiles, { excludeTaskId = null } = {}) {
+    const normalized = normalizeOwnedFiles(ownedFiles);
+    if (normalized.length === 0) return [];
+    const wanted = new Map(normalized.map((f) => [ownedFileKey(f), f]));
+    const conflicts = [];
+    for (const task of this.swarmTasks.values()) {
+      if (!task || task.id === excludeTaskId) continue;
+      if (!SWARM_TASK_ACTIVE_STATUSES.has(task.status)) continue;
+      for (const existingFile of normalizeOwnedFiles(task.ownedFiles)) {
+        const key = ownedFileKey(existingFile);
+        if (wanted.has(key)) {
+          conflicts.push({
+            file: wanted.get(key),
+            conflictingFile: existingFile,
+            taskId: task.id,
+            title: task.title,
+            assignee: task.assignee,
+            status: task.status,
+          });
+        }
+      }
+    }
+    return conflicts;
+  }
+
+  getAllOwnershipConflicts() {
+    const activeTasks = [...this.swarmTasks.values()].filter((t) => t && SWARM_TASK_ACTIVE_STATUSES.has(t.status));
+    const pairs = [];
+    for (let i = 0; i < activeTasks.length; i++) {
+      const a = activeTasks[i];
+      const filesA = new Map(normalizeOwnedFiles(a.ownedFiles).map((f) => [ownedFileKey(f), f]));
+      if (filesA.size === 0) continue;
+      for (let j = i + 1; j < activeTasks.length; j++) {
+        const b = activeTasks[j];
+        for (const fB of normalizeOwnedFiles(b.ownedFiles)) {
+          const key = ownedFileKey(fB);
+          if (filesA.has(key)) {
+            pairs.push({
+              file: filesA.get(key),
+              tasks: [a.id, b.id],
+              assignees: [a.assignee, b.assignee],
+            });
+          }
+        }
+      }
+    }
+    return pairs;
+  }
+
+  _getSwarmTaskOrThrow(taskId) {
+    const id = String(taskId || '').trim();
+    const task = id ? this.swarmTasks.get(id) : null;
+    if (!task) {
+      throw new Error(`Swarm task "${taskId}" not found.`);
+    }
+    return task;
+  }
+
+  _serializeSwarmTask(task) {
+    if (!task) return null;
+    return {
+      ...task,
+      ownedFiles: [...(task.ownedFiles || [])],
+      dod: Array.isArray(task.dod) ? [...task.dod] : task.dod,
+      conflicts: Array.isArray(task.conflicts) ? [...task.conflicts] : [],
+      history: Array.isArray(task.history) ? [...task.history] : [],
+    };
+  }
+
+  _recordTaskHistory(task, event, detail = {}) {
+    if (!Array.isArray(task.history)) task.history = [];
+    task.history.push({
+      ts: new Date().toISOString(),
+      event,
+      round: task.round,
+      status: task.status,
+      ...detail,
+    });
+    if (task.history.length > 50) {
+      task.history = task.history.slice(-50);
+    }
+  }
+
+  async _dispatchTaskPrompt(task, { feedback = '', isVerifier = false, contract = null } = {}) {
+    if (isVerifier) {
+      const verifierAgent = [...this.agents.values()].find(
+        (a) => a && a.status !== 'closed' && (a.swarmRole === 'verifier' || normalizeSwarmRole(a.role) === 'verifier')
+      );
+      if (!verifierAgent) return { dispatched: false, reason: 'no_verifier_agent' };
+      const prompt = buildVerifierPrompt(task, contract || task.lastContract);
+      await this.assign({ name: verifierAgent.name, task: prompt });
+      verifierAgent.verifyingTaskId = task.id;
+      task.status = 'verifying';
+      task.updatedAt = new Date().toISOString();
+      return { dispatched: true, verifier: verifierAgent.name, tabId: verifierAgent.tabId };
+    }
+
+    const assigneeName = task.assignee ? this._normalizeName(task.assignee) : null;
+    const workerAgent = assigneeName ? this.agents.get(assigneeName) : null;
+    if (!workerAgent || workerAgent.status === 'closed') {
+      return { dispatched: false, reason: 'agent_not_spawned' };
+    }
+    const prompt = buildGoalGatedWorkerPrompt({
+      task,
+      round: task.round,
+      maxRounds: task.maxRounds,
+      feedback,
+    });
+    await this.assign({ name: workerAgent.name, task: prompt });
+    workerAgent.activeTaskId = task.id;
+    if (task.status === 'pending') task.status = 'in_progress';
+    task.updatedAt = new Date().toISOString();
+    return { dispatched: true, assignee: workerAgent.name, tabId: workerAgent.tabId };
+  }
+
+  async createSwarmTask({
+    title = '',
+    task = '',
+    goal = '',
+    dod = '',
+    assignee = null,
+    role = 'worker',
+    ownedFiles = [],
+    maxRounds = 3,
+    requireVerifier = true,
+    autoDispatch = true,
+  } = {}) {
+    const cleanTitle = String(title || goal || task || '').trim();
+    const cleanGoal = String(goal || title || task || '').trim();
+    const cleanTask = String(task || goal || title || '').trim();
+    if (!cleanTitle && !cleanGoal && !cleanTask) {
+      throw new Error('Task requires at least one of title, goal, or task.');
+    }
+    const normFiles = normalizeOwnedFiles(ownedFiles);
+    const conflicts = this.detectOwnershipConflicts(normFiles);
+    const warnings = conflicts.map(
+      (c) => `Ownership conflict on "${c.file}" with active task ${c.taskId} (${c.assignee || 'unassigned'}, status=${c.status}).`
+    );
+    const normAssignee = assignee ? String(assignee).trim().toLowerCase() : null;
+    const cleanRole = String(role || 'worker').trim() || 'worker';
+    const now = new Date().toISOString();
+    const id = `task-${crypto.randomUUID().slice(0, 8)}`;
+
+    const record = {
+      id,
+      title: cleanTitle,
+      task: cleanTask,
+      goal: cleanGoal,
+      dod: Array.isArray(dod)
+        ? dod.map((d) => String(d || '').trim()).filter(Boolean)
+        : String(dod || '').trim(),
+      assignee: normAssignee,
+      role: cleanRole,
+      swarmRole: normalizeSwarmRole(cleanRole),
+      ownedFiles: normFiles,
+      maxRounds: clampMaxRounds(maxRounds, 3),
+      round: 1,
+      status: 'pending',
+      requireVerifier: Boolean(requireVerifier),
+      selfCheckPassed: false,
+      lastContract: null,
+      verifyFeedback: null,
+      verifiedBy: null,
+      conflicts,
+      history: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    this._recordTaskHistory(record, 'created', { assignee: normAssignee, ownedFiles: normFiles });
+    this.swarmTasks.set(id, record);
+
+    this.postBoardMessage({
+      from: 'coordinator',
+      to: normAssignee || 'worker',
+      taskId: id,
+      type: 'task_assigned',
+      status: record.status,
+      text: `Assigned "${record.title}" (round ${record.round}/${record.maxRounds})${warnings.length ? ` | WARN: ${warnings.join(' ')}` : ''}`,
+    });
+
+    let dispatch = { dispatched: false, reason: 'auto_dispatch_disabled' };
+    if (autoDispatch && normAssignee) {
+      try {
+        dispatch = await this._dispatchTaskPrompt(record);
+      } catch (err) {
+        dispatch = { dispatched: false, reason: err?.message || String(err) };
+      }
+    }
+
+    return {
+      ok: true,
+      task: this._serializeSwarmTask(record),
+      conflicts,
+      warnings,
+      dispatch,
+    };
+  }
+
+  _findLinkedMcpGoal(task) {
+    if (!task || !this.goals || this.goals.size === 0) return null;
+    if (task.goalId && this.goals.has(task.goalId)) {
+      return this.goals.get(task.goalId);
+    }
+    const assignee = task.assignee ? String(task.assignee).trim().toLowerCase() : '';
+    const goalText = String(task.goal || task.title || '').trim().toLowerCase();
+    let best = null;
+    for (const g of this.goals.values()) {
+      if (!g) continue;
+      const gAgent = g.assignedAgent ? String(g.assignedAgent).trim().toLowerCase() : '';
+      const gObj = String(g.objective || '').trim().toLowerCase();
+      const agentMatch = assignee && gAgent && gAgent === assignee;
+      const objMatch = goalText && gObj && (gObj === goalText || gObj.includes(goalText) || goalText.includes(gObj));
+      if (agentMatch || objMatch) {
+        if (!best || String(g.updatedAt || '') > String(best.updatedAt || '')) {
+          best = g;
+        }
+      }
+    }
+    return best;
+  }
+
+  async _syncActiveSwarmTasksWithGoals({ autoDispatch = true } = {}) {
+    if (!this.swarmTasks || this.swarmTasks.size === 0) return [];
+    const synced = [];
+    for (const task of [...this.swarmTasks.values()]) {
+      if (!task) continue;
+      if (task.status !== 'in_progress' && task.status !== 'retrying') continue;
+      const goal = this._findLinkedMcpGoal(task);
+      if (!goal) continue;
+      const verdict = String(goal.grade?.verdict || '').trim().toUpperCase();
+      const goalPassed = goal.phase === 'passed' || verdict === 'PASS';
+      const goalBlocked = goal.phase === 'blocked' || verdict === 'BLOCKED';
+      if (!goalPassed && !goalBlocked) continue;
+
+      const assigneeName = task.assignee ? String(task.assignee).trim().toLowerCase() : null;
+      const agent = assigneeName ? this.agents.get(assigneeName) : null;
+      const lastText = String(agent?.lastResponse || '').trim();
+      if (agent && agent.status !== 'closed') {
+        agent.status = 'done';
+        agent.completedAt = new Date().toISOString();
+        agent.activeTaskId = null;
+      }
+
+      const summaryText = goalPassed
+        ? lastText || goal.grade?.feedback || 'MCP goal passed'
+        : lastText || goal.blockedReason || goal.grade?.feedback || 'MCP goal blocked';
+      try {
+        const res = await this.submitTaskResult({
+          taskId: task.id,
+          text: summaryText,
+          autoDispatch: goalPassed ? autoDispatch : false,
+        });
+        synced.push({ taskId: task.id, action: res?.action || task.status });
+      } catch (err) {
+        safeLog('warn', `[REV Swarm] _syncActiveSwarmTasksWithGoals failed for "${task.id}":`, err?.message || String(err));
+      }
+    }
+    return synced;
+  }
+
+  async submitTaskResult({
+    taskId,
+    text = '',
+    contract = null,
+    isError = false,
+    errorText = '',
+    autoDispatch = true,
+  } = {}) {
+    const task = this._getSwarmTaskOrThrow(taskId);
+    const cleanText = String(text || '').trim();
+    const linkedGoal = this._findLinkedMcpGoal(task);
+    const goalVerdict = String(linkedGoal?.grade?.verdict || '').trim().toUpperCase();
+    const goalPassed = Boolean(linkedGoal && (linkedGoal.phase === 'passed' || goalVerdict === 'PASS'));
+    const goalBlocked = Boolean(linkedGoal && (linkedGoal.phase === 'blocked' || goalVerdict === 'BLOCKED'));
+
+    let parsed = parseWorkerContract(contract || cleanText);
+    if (!parsed && (goalPassed || goalBlocked)) {
+      parsed = {
+        status: goalPassed ? 'done' : 'blocked',
+        goal: String(linkedGoal.objective || task.goal || task.title || '').trim(),
+        self_check_passed: goalPassed,
+        round: Number(linkedGoal.roundsStarted) || task.round,
+        max_rounds: clampMaxRounds(linkedGoal.maxRounds || task.maxRounds, task.maxRounds),
+        files_changed: Array.isArray(task.ownedFiles) ? [...task.ownedFiles] : [],
+        summary: cleanText || String(linkedGoal.grade?.feedback || linkedGoal.blockedReason || '').trim(),
+        blockers: goalBlocked
+          ? [String(linkedGoal.blockedReason || linkedGoal.grade?.feedback || 'MCP goal marked BLOCKED').trim()]
+          : [],
+        source: 'mcp_goal',
+        goalId: linkedGoal.id,
+      };
+    } else if (goalPassed && parsed && (!parsed.summary && cleanText)) {
+      parsed.summary = cleanText;
+    }
+
+    const now = new Date().toISOString();
+
+    if (parsed) {
+      task.lastContract = parsed;
+    }
+    if (linkedGoal) {
+      task.goalId = linkedGoal.id;
+    }
+
+    const passedSelfCheck = Boolean(
+      goalPassed || (parsed && parsed.status === 'done' && parsed.self_check_passed === true)
+    );
+    if (!passedSelfCheck) {
+      const transientErr = Boolean(isError || (!goalBlocked && !parsed && !cleanText));
+      const errSummary = String(errorText || 'empty response').trim();
+      const nudgePrompt = transientErr
+        ? `Lượt trước gặp lỗi hoặc trả lời trống (${errSummary}). Hãy kiểm tra lại trạng thái, tiếp tục làm để đạt Goal, và bắt buộc gọi goal_grade(PASS | BLOCKED) khi xong!`
+        : 'Bạn đã hoàn thành đúng Goal chưa? Nếu chưa hãy tiếp tục làm. Nếu đã xong hoặc không thể tiếp tục, bắt buộc gọi goal_grade(PASS | BLOCKED) để chốt goal rồi tóm tắt ngắn gọn!';
+      const reason = goalBlocked
+        ? `MCP goal "${linkedGoal.id}" marked BLOCKED: ${linkedGoal.blockedReason || linkedGoal.grade?.feedback || 'blocked'}`
+        : transientErr
+          ? `Worker transient error/empty response: ${errSummary}`
+          : !parsed
+            ? nudgePrompt
+            : parsed.status !== 'done'
+              ? `Worker reported status="${parsed.status}" (expected "done").${parsed.blockers.length ? ` Blockers: ${parsed.blockers.join('; ')}` : ''}`
+              : 'Worker self_check_passed is false.';
+
+      if (!goalBlocked && task.round < task.maxRounds) {
+        task.round += 1;
+        task.status = 'retrying';
+        task.selfCheckPassed = false;
+        task.verifyFeedback = reason;
+        task.updatedAt = now;
+        const histEvent = transientErr || (!parsed && !goalBlocked) ? 'auto_nudge' : 'self_check_rejected';
+        this._recordTaskHistory(task, histEvent, { reason, contract: parsed });
+        this.postBoardMessage({
+          from: 'coordinator',
+          to: task.assignee || 'worker',
+          taskId: task.id,
+          type: histEvent,
+          status: task.status,
+          contract: parsed,
+          text: `${histEvent === 'auto_nudge' ? 'Auto-nudge' : 'Self-check rejected'} -> round ${task.round}/${task.maxRounds}: ${reason}`,
+        });
+        let dispatch = { dispatched: false, reason: 'auto_dispatch_disabled' };
+        if (autoDispatch && task.assignee) {
+          try {
+            dispatch = await this._dispatchTaskPrompt(task, { feedback: nudgePrompt });
+          } catch (err) {
+            dispatch = { dispatched: false, reason: err?.message || String(err) };
+          }
+        }
+        return { ok: true, accepted: false, action: 'retrying', reason, task: this._serializeSwarmTask(task), dispatch };
+      }
+
+      task.status = 'blocked';
+      task.selfCheckPassed = false;
+      task.verifyFeedback = reason;
+      task.updatedAt = now;
+      this._recordTaskHistory(task, goalBlocked ? 'mcp_goal_blocked' : 'blocked_max_rounds', { reason, contract: parsed });
+      this.postBoardMessage({
+        from: 'coordinator',
+        to: 'coordinator',
+        taskId: task.id,
+        type: 'task_blocked',
+        status: task.status,
+        contract: parsed,
+        text: goalBlocked
+          ? reason
+          : `Max rounds (${task.maxRounds}) reached: ${reason}`,
+      });
+      return { ok: true, accepted: false, action: 'blocked', reason, task: this._serializeSwarmTask(task) };
+    }
+
+    task.selfCheckPassed = true;
+    task.status = 'awaiting_verify';
+    task.verifyFeedback = null;
+    task.updatedAt = now;
+    this._recordTaskHistory(task, 'self_check_passed', { contract: parsed });
+    this.postBoardMessage({
+      from: task.assignee || 'worker',
+      to: task.requireVerifier ? 'verifier' : 'coordinator',
+      taskId: task.id,
+      type: 'awaiting_verify',
+      status: task.status,
+      contract: parsed,
+      text: parsed.summary || `Worker passed self-check for "${task.title}" (round ${task.round}/${task.maxRounds}).`,
+    });
+
+    let verifierDispatch = null;
+    if (task.requireVerifier && autoDispatch) {
+      try {
+        verifierDispatch = await this._dispatchTaskPrompt(task, { isVerifier: true, contract: parsed });
+      } catch (err) {
+        verifierDispatch = { dispatched: false, reason: err?.message || String(err) };
+      }
+    }
+
+    return {
+      ok: true,
+      accepted: true,
+      action: 'awaiting_verify',
+      task: this._serializeSwarmTask(task),
+      verifierDispatch,
+    };
+  }
+
+  async verifyTask({ taskId, passed, feedback = '', verifier = 'coordinator', autoDispatch = true } = {}) {
+    const task = this._getSwarmTaskOrThrow(taskId);
+    const isPassed = Boolean(passed);
+    const cleanFeedback = String(feedback || '').trim();
+    const cleanVerifier = String(verifier || 'coordinator').trim() || 'coordinator';
+    const now = new Date().toISOString();
+
+    task.verifiedBy = cleanVerifier;
+    task.verifyFeedback = cleanFeedback || null;
+    task.updatedAt = now;
+
+    if (isPassed) {
+      task.status = 'verified';
+      task.selfCheckPassed = true;
+      this._recordTaskHistory(task, 'verified', { verifier: cleanVerifier, feedback: cleanFeedback });
+      this.postBoardMessage({
+        from: cleanVerifier,
+        to: 'coordinator',
+        taskId: task.id,
+        type: 'task_verified',
+        status: task.status,
+        contract: task.lastContract,
+        text: cleanFeedback || `Task "${task.title}" PASSED verification.`,
+      });
+      return { ok: true, action: 'verified', task: this._serializeSwarmTask(task) };
+    }
+
+    const failReason = cleanFeedback || 'Verifier marked task as FAIL.';
+    if (task.round < task.maxRounds) {
+      task.round += 1;
+      task.status = 'retrying';
+      task.selfCheckPassed = false;
+      this._recordTaskHistory(task, 'verify_failed', { verifier: cleanVerifier, feedback: failReason });
+      this.postBoardMessage({
+        from: cleanVerifier,
+        to: task.assignee || 'worker',
+        taskId: task.id,
+        type: 'verify_failed',
+        status: task.status,
+        contract: task.lastContract,
+        text: `Verify FAIL -> auto-queue round ${task.round}/${task.maxRounds}: ${failReason}`,
+      });
+      let dispatch = { dispatched: false, reason: 'auto_dispatch_disabled' };
+      if (autoDispatch && task.assignee) {
+        try {
+          dispatch = await this._dispatchTaskPrompt(task, { feedback: failReason });
+        } catch (err) {
+          dispatch = { dispatched: false, reason: err?.message || String(err) };
+        }
+      }
+      return { ok: true, action: 'retrying', task: this._serializeSwarmTask(task), dispatch };
+    }
+
+    task.status = 'blocked';
+    this._recordTaskHistory(task, 'verify_blocked_max_rounds', { verifier: cleanVerifier, feedback: failReason });
+    this.postBoardMessage({
+      from: cleanVerifier,
+      to: 'coordinator',
+      taskId: task.id,
+      type: 'task_blocked',
+      status: task.status,
+      contract: task.lastContract,
+      text: `Verify FAIL at max rounds (${task.maxRounds}): ${failReason}`,
+    });
+    return { ok: true, action: 'blocked', task: this._serializeSwarmTask(task) };
+  }
+
+  async retryTask({ taskId, feedback = '', autoDispatch = true } = {}) {
+    const task = this._getSwarmTaskOrThrow(taskId);
+    const cleanFeedback = String(feedback || task.verifyFeedback || '').trim();
+    const now = new Date().toISOString();
+
+    if (task.round >= task.maxRounds) {
+      task.status = 'blocked';
+      task.verifyFeedback = cleanFeedback || `Max rounds (${task.maxRounds}) reached.`;
+      task.updatedAt = now;
+      this._recordTaskHistory(task, 'retry_blocked_max_rounds', { feedback: task.verifyFeedback });
+      this.postBoardMessage({
+        from: 'coordinator',
+        to: 'coordinator',
+        taskId: task.id,
+        type: 'task_blocked',
+        status: task.status,
+        text: `Cannot retry "${task.title}": max rounds (${task.maxRounds}) reached.`,
+      });
+      return { ok: true, action: 'blocked', task: this._serializeSwarmTask(task) };
+    }
+
+    task.round += 1;
+    task.status = 'retrying';
+    task.selfCheckPassed = false;
+    task.verifyFeedback = cleanFeedback || null;
+    task.updatedAt = now;
+    this._recordTaskHistory(task, 'retry_requested', { feedback: cleanFeedback });
+    this.postBoardMessage({
+      from: 'coordinator',
+      to: task.assignee || 'worker',
+      taskId: task.id,
+      type: 'task_retry',
+      status: task.status,
+      text: `Manual retry round ${task.round}/${task.maxRounds}${cleanFeedback ? `: ${cleanFeedback}` : ''}`,
+    });
+
+    let dispatch = { dispatched: false, reason: 'auto_dispatch_disabled' };
+    if (autoDispatch && task.assignee) {
+      try {
+        dispatch = await this._dispatchTaskPrompt(task, { feedback: cleanFeedback });
+      } catch (err) {
+        dispatch = { dispatched: false, reason: err?.message || String(err) };
+      }
+    }
+    return { ok: true, action: 'retrying', task: this._serializeSwarmTask(task), dispatch };
+  }
+
+  getSwarmState({ boardSince = 0, boardLimit = 50 } = {}) {
+    const agents = [...this.agents.values()].map((a) => this._serialize(a, null));
+    const tasks = [...this.swarmTasks.values()].map((t) => this._serializeSwarmTask(t));
+    return {
+      ok: true,
+      roles: [...SWARM_ROLES],
+      loop: this.getLoopConfig(),
+      agents,
+      tasks,
+      board: this.getBoard({ since: boardSince, limit: boardLimit }),
+      conflicts: this.getAllOwnershipConflicts(),
+    };
+  }
+
+  resetSwarm({ closeTabs = false } = {}) {
+    if (closeTabs) {
+      for (const agent of [...this.agents.values()]) {
+        try {
+          if (agent?.tabId) this.tabManager.closeTab(agent.tabId);
+        } catch {
+          /* ignore */
+        }
+      }
+      this.agents.clear();
+    } else {
+      for (const agent of this.agents.values()) {
+        if (agent) {
+          agent.activeTaskId = null;
+          agent.verifyingTaskId = null;
+        }
+      }
+    }
+    this.swarmTasks.clear();
+    this.clearBoard();
+    return { ok: true, state: this.getSwarmState() };
+  }
+
   async close({ name } = {}) {
     const id = this._normalizeName(name);
     const agent = this.agents.get(id);
@@ -2666,4 +3622,16 @@ class AgentSwarmManager {
   }
 }
 
-module.exports = { AgentSwarmManager, ROLE_PRESETS, PROVIDER_DEFS, getProvider, roleLibrary };
+module.exports = {
+  AgentSwarmManager,
+  ROLE_PRESETS,
+  PROVIDER_DEFS,
+  SWARM_ROLES,
+  normalizeSwarmRole,
+  normalizeOwnedFiles,
+  parseWorkerContract,
+  buildGoalGatedWorkerPrompt,
+  buildVerifierPrompt,
+  getProvider,
+  roleLibrary,
+};

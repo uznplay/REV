@@ -1,6 +1,6 @@
 {
   "name": "rev-mcp-browser",
-  "version": "2.0.30",
+  "version": "2.0.31",
   "description": "REV 2 — Auto YouTube Studio & AI/RE MCP Browser with Multi-Account, Proxy, and GitHub Auto-Updater.",
   "main": "src/electron/main.js",
   "bin": {
@@ -19,7 +19,12 @@
     "install-ce": "node scripts/rev-install-ce.js",
     "build:rev": "node scripts/build-rev-mcp.js",
     "test:rev": "node scripts/rev-pe-test.js && node scripts/rev-static-test.js && node scripts/rev-ce-install-test.js && node scripts/rev-ce-test.js && node scripts/rev-dbg-test.js && node scripts/rev-live-bridge-test.js && node scripts/rev-mcp-smoke.js",
-    "test:rpc": "node scripts/smoke-test.js"
+    "test:rpc": "node scripts/smoke-test.js",
+    "armor:status": "node src/armor/bin/agarmor.mjs status",
+    "armor:verify": "node src/armor/bin/agarmor.mjs verify",
+    "armor:divert": "node src/armor/bin/agarmor.mjs divert start",
+    "armor:hud": "node src/armor/bin/agarmor.mjs hud",
+    "test:armor": "npm --prefix src/armor test"
   },
   "build": {
     "appId": "com.uznplay.rev2",
@@ -37,6 +42,10 @@
       "!chrome-profile/**/*",
       "!dist/**/*",
       "!*.log"
+    ],
+    "asarUnpack": [
+      "extensions/**/*",
+      "src/armor/**/*"
     ],
     "extraResources": [
       {

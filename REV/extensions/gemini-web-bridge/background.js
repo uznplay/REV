@@ -160,7 +160,7 @@ function runPromptInPage(args) {
 async function executeJob(job) {
   let tab = await findGeminiTab();
   if (!tab) {
-    tab = await chrome.tabs.create({ url: 'https://gemini.google.com/app', active: false });
+    tab = await chrome.tabs.create({ url: 'https://gemini.google.com/devmode', active: false });
     await new Promise((r) => setTimeout(r, 4000));
   }
 
@@ -326,7 +326,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           activeTab = await findGeminiTab().catch(() => null);
         }
         const tabUrl = activeTab && /^https?:\/\//i.test(activeTab.url || '') ? activeTab.url : '';
-        extLog('INFO', `SET_TAB_ROLE action=${msg.action} name=${msg.name || 'sub-1'} role=${msg.role || 'qa'} tabUrl=${tabUrl || '(auto)'}`);
+        const swarmRole = msg.swarmRole || (msg.action === 'set-master' ? 'coordinator' : (msg.role === 'verifier' ? 'verifier' : 'worker'));
+        extLog('INFO', `SET_TAB_ROLE action=${msg.action} name=${msg.name || 'sub-1'} role=${msg.role || 'qa'} swarmRole=${swarmRole} tabUrl=${tabUrl || '(auto)'}`);
         const res = await fetch(`${BRIDGE_URL}/_bridge/tab-role`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -335,6 +336,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             tabUrl,
             name: msg.name || 'sub-1',
             role: msg.role || 'qa',
+            swarmRole,
             activate: Boolean(msg.activate),
           }),
         });
@@ -350,6 +352,19 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         const errMsg = err?.message || String(err);
         extLog('ERR', `SET_TAB_ROLE exception: ${errMsg}`);
         sendResponse({ ok: false, error: errMsg });
+      }
+    })();
+    return true;
+  }
+  if (msg?.type === 'GET_SWARM_STATE') {
+    (async () => {
+      try {
+        const res = await fetch(`${BRIDGE_URL}/api/swarm/state`);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) return sendResponse({ ok: false, error: data?.error || `HTTP ${res.status}` });
+        sendResponse(data);
+      } catch (err) {
+        sendResponse({ ok: false, error: err?.message || String(err) });
       }
     })();
     return true;

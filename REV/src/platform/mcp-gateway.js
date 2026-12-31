@@ -23,6 +23,7 @@ const { ChromeCdpBridge } = require('../chrome-cdp-bridge');
 const { registerRevBrowserTools, REV_MCP_INSTRUCTIONS } = require('../rev-mcp-tools');
 const { registerAgentIdeTools } = require('../agent-ide-tools');
 const { registerOfficeTools } = require('../office-tools');
+const { registerArmorTools } = require('../armor-tools');
 
 const ALLOW_ONCE_ANNOTATIONS = {
   readOnlyHint: true,
@@ -152,6 +153,7 @@ function createUnifiedServer({
   if (surface !== 'browser') {
     registerAgentIdeTools(server, { rpc });
     registerOfficeTools(server, { z });
+    registerArmorTools(server);
   }
 
   // Also compose REV native/dynamic reverse-engineering layers (Static PE, Cheat Engine, x64dbg, UnpackThemida)

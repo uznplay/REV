@@ -11,7 +11,9 @@ const { OmniRouteManager } = require('./omniroute-manager');
 const { EmbeddedMcpServer } = require('./embedded-mcp-server');
 const { YouTubeUploader } = require('./youtube-uploader');
 const { YouTubeAccountManager } = require('./youtube-account-manager');
+const { ArmorManager } = require('./armor-manager');
 const { checkForUpdates, downloadAndLaunchUpdate, applyLightweightUpdate } = require('./github-updater');
+const { getComponentsStatus, startInstallComponents, uninstallComponent } = require('./component-manager');
 
 function safeLog(level, ...args) {
   const method = level === 'warn' || level === 'error' ? level : 'log';
@@ -87,6 +89,44 @@ function restoreMainWindow() {
   mainWindow.focus();
 }
 
+function restartApp() {
+  isQuitting = true;
+  try { app.releaseSingleInstanceLock(); } catch {}
+  try {
+    const env = { ...process.env };
+    delete env.ELECTRON_RUN_AS_NODE;
+    const workDir = app.isPackaged ? path.dirname(process.execPath) : ROOT_DIR;
+    const args = process.argv.slice(1);
+    const psQuote = (v) => `'${String(v).replace(/'/g, "''")}'`;
+    if (process.platform === 'win32') {
+      const argList = args.length
+        ? ` -ArgumentList ${args.map(psQuote).join(',')}`
+        : '';
+      const cmd =
+        `Start-Sleep -Milliseconds 1200; ` +
+        `Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue; ` +
+        `Start-Process -FilePath ${psQuote(process.execPath)}${argList} -WorkingDirectory ${psQuote(workDir)}`;
+      const child = require('child_process').spawn(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', cmd],
+        { detached: true, stdio: 'ignore', windowsHide: true, env }
+      );
+      child.unref();
+    } else {
+      const child = require('child_process').spawn(process.execPath, args, {
+        cwd: workDir,
+        detached: true,
+        stdio: 'ignore',
+        env,
+      });
+      child.unref();
+    }
+  } catch {
+    try { app.relaunch({ args: process.argv.slice(1), execPath: process.execPath }); } catch {}
+  }
+  setTimeout(() => app.exit(0), 200);
+}
+
 function ensureTray() {
   if (tray && !tray.isDestroyed()) return tray;
   tray = new Tray(createTrayIcon());
@@ -95,7 +135,11 @@ function ensureTray() {
     { label: 'Mở REV 2', click: () => restoreMainWindow() },
     { type: 'separator' },
     {
-      label: 'Thoát hoàn toàn',
+      label: 'Khởi động lại (Restart)',
+      click: () => restartApp(),
+    },
+    {
+      label: 'Dừng & Thoát (Stop)',
       click: () => {
         isQuitting = true;
         app.quit();
@@ -107,6 +151,28 @@ function ensureTray() {
   tray.on('double-click', () => restoreMainWindow());
   return tray;
 }
+
+function setupApplicationMenu() {
+  const template = [
+    { role: 'fileMenu' },
+    { role: 'editMenu' },
+    { role: 'viewMenu' },
+    { role: 'windowMenu' },
+    { role: 'help' },
+    {
+      label: 'Restart',
+      click: () => restartApp(),
+    },
+    {
+      label: 'Stop',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
 let tabManager = null;
 let extensionManager = null;
 let userscriptManager = null;
@@ -114,6 +180,7 @@ let agentSwarmManager = null;
 let omniRouteManager = null;
 let youtubeAccountManager = null;
 let youtubeUploader = null;
+let armorManager = null;
 let rpcServer = null;
 let embeddedMcpServer = null;
 let connectedClients = 0;
@@ -312,25 +379,30 @@ async function createMainWindow() {
   configureStealthSession(defaultSession);
 
   // Packaged builds read the app bundle from app.asar (read-only). Seed the
-  // writable storage directory with the bundled default extensions/userscripts
-  // the first time the app runs.
+  // writable storage directory with bundled extensions/userscripts on startup
+  // (preferring app.asar.unpacked so Electron can load them reliably).
+  extensionManager = new ExtensionManager(defaultSession, STORAGE_DIR);
+  userscriptManager = new UserscriptManager(STORAGE_DIR);
+
   if (PACKAGED) {
     try {
       fs.mkdirSync(STORAGE_DIR, { recursive: true });
-      for (const sub of ['extensions', 'userscripts']) {
-        const source = path.join(__dirname, '..', '..', sub);
-        const target = path.join(STORAGE_DIR, sub);
-        if (fs.existsSync(source) && !fs.existsSync(target)) {
-          fs.cpSync(source, target, { recursive: true });
-        }
+      const rawBundledExts = path.join(__dirname, '..', '..', 'extensions');
+      const unpackedBundledExts = rawBundledExts.includes('app.asar.unpacked')
+        ? rawBundledExts
+        : rawBundledExts.replace('app.asar', 'app.asar.unpacked');
+      const bundledExtsDir = fs.existsSync(unpackedBundledExts) ? unpackedBundledExts : rawBundledExts;
+      extensionManager.syncBundledExtensions(bundledExtsDir);
+
+      const usSource = path.join(__dirname, '..', '..', 'userscripts');
+      const usTarget = path.join(STORAGE_DIR, 'userscripts');
+      if (fs.existsSync(usSource) && !fs.existsSync(usTarget)) {
+        fs.cpSync(usSource, usTarget, { recursive: true });
       }
     } catch (err) {
       safeLog('warn', '[REV Browser] Could not seed packaged storage:', err?.message || err);
     }
   }
-
-  extensionManager = new ExtensionManager(defaultSession, STORAGE_DIR);
-  userscriptManager = new UserscriptManager(STORAGE_DIR);
 
   // Auto-load any saved extensions in extensions/
   const loadedExts = await extensionManager.loadSavedExtensions();
@@ -424,6 +496,8 @@ async function createMainWindow() {
     tabManager.layoutActiveTab();
   });
 
+  setupApplicationMenu();
+
   mainWindow.on('close', (event) => {
     if (!isQuitting) {
       event.preventDefault();
@@ -440,12 +514,8 @@ async function createMainWindow() {
       }
     },
   });
-  omniRouteManager.startHealthMonitor();
-  if (omniRouteManager.getConfig().autoStart) {
-    omniRouteManager.start().catch((err) => {
-      safeLog('warn', '[REV Browser] OmniRoute auto-start skipped/failed:', err?.message || err);
-    });
-  }
+  // On-demand only: do NOT auto-start OmniRoute or its health monitor on boot.
+  // omniRouteManager stays initialized so all omniroute_* MCP tools work whenever invoked.
 
   agentSwarmManager = new AgentSwarmManager(tabManager, { omniRouteManager });
 
@@ -464,6 +534,17 @@ async function createMainWindow() {
       }
     },
   });
+
+  armorManager = new ArmorManager({
+    onStatusChange: (status) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('armor:status-updated', status);
+      }
+    },
+  });
+  global.__REV_ARMOR_MANAGER__ = armorManager;
+  // On-demand only: do NOT auto-start Armor divert on boot.
+  // armorManager stays initialized so all armor_* MCP tools work whenever invoked.
 
   // Start WebSocket RPC bridge for MCP Server
   rpcServer = new RpcServer({
@@ -683,20 +764,8 @@ async function createMainWindow() {
     mainWindow.show();
   }
 
-  // Auto-recheck any recently uploaded videos still marked Pending / Unknown / Processing shortly after startup
-  setTimeout(async () => {
-    if (!youtubeUploader || youtubeUploader.running) return;
-    const stale = (youtubeUploader.jobs || []).filter((j) => {
-      if (j.status !== 'done' || !j.videoUrl) return false;
-      const v = String(j.youtubeState?.visibility || '').toLowerCase();
-      const p = String(j.youtubeState?.processing || '').toLowerCase();
-      return !j.youtubeState || v === 'pending' || v === 'unknown' || v === 'error' || p.includes('processing') || p.includes('checking');
-    }).slice(0, 5);
-    for (const j of stale) {
-      if (youtubeUploader.running) break;
-      await youtubeUploader.checkVideoState(j.id).catch(() => {});
-    }
-  }, 8000);
+  // On-demand only: do NOT auto-recheck YouTube jobs on startup.
+  // User triggers YouTube checks by entering Auto YouTube mode or calling youtube_* MCP tools.
 
   // Open initial tab
   const startUrl = process.env.REV_START_URL || NEW_TAB_URL;
@@ -781,6 +850,39 @@ ipcMain.handle('ui:unload-extension', (_e, id) => extensionManager.unload(id));
 ipcMain.handle('ui:open-extension-popup', (_e, opts) => openExtensionPopup(opts || {}));
 ipcMain.handle('ui:toggle-userscript', (_e, id) => userscriptManager.toggle(id));
 ipcMain.handle('ui:delete-userscript', (_e, id) => userscriptManager.delete(id));
+ipcMain.handle('components:status', () => getComponentsStatus());
+ipcMain.handle('components:install', (_e, id) => startInstallComponents(id || 'all'));
+ipcMain.handle('components:uninstall', (_e, id) => uninstallComponent(id));
+
+// Coordinator - Worker - Verifier Swarm IPC
+ipcMain.handle('swarm:state', (_e, opts) => {
+  if (!agentSwarmManager) return { ok: false, error: 'AgentSwarmManager not ready' };
+  return agentSwarmManager.getSwarmState(opts || {});
+});
+ipcMain.handle('swarm:task', (_e, payload) => {
+  if (!agentSwarmManager) return { ok: false, error: 'AgentSwarmManager not ready' };
+  return agentSwarmManager.createSwarmTask(payload || {});
+});
+ipcMain.handle('swarm:verify', (_e, payload) => {
+  if (!agentSwarmManager) return { ok: false, error: 'AgentSwarmManager not ready' };
+  return agentSwarmManager.verifyTask(payload || {});
+});
+ipcMain.handle('swarm:retry', (_e, payload) => {
+  if (!agentSwarmManager) return { ok: false, error: 'AgentSwarmManager not ready' };
+  return agentSwarmManager.retryTask(payload || {});
+});
+ipcMain.handle('swarm:board-get', (_e, opts) => {
+  if (!agentSwarmManager) return { ok: false, error: 'AgentSwarmManager not ready' };
+  return { ok: true, ...agentSwarmManager.getBoard(opts || {}) };
+});
+ipcMain.handle('swarm:board-post', (_e, payload) => {
+  if (!agentSwarmManager) return { ok: false, error: 'AgentSwarmManager not ready' };
+  return { ok: true, message: agentSwarmManager.postBoardMessage(payload || {}) };
+});
+ipcMain.handle('swarm:reset', (_e, opts) => {
+  if (!agentSwarmManager) return { ok: false, error: 'AgentSwarmManager not ready' };
+  return { ok: true, state: agentSwarmManager.resetSwarm(opts || {}) };
+});
 
 async function buildPageContextSnippet() {
   if (!tabManager) return '';
@@ -913,6 +1015,36 @@ ipcMain.handle('youtube:start', () => {
   return youtubeUploader.getState();
 });
 ipcMain.handle('youtube:stop', () => (youtubeUploader ? youtubeUploader.stopQueue() : null));
+ipcMain.handle('armor:get-status', () => (armorManager ? armorManager.getStatus() : {}));
+ipcMain.handle('armor:get-logs', () => (armorManager ? armorManager.getLogs() : []));
+ipcMain.handle('armor:clear-logs', () => (armorManager ? armorManager.clearLogs() : []));
+ipcMain.handle('armor:config-get', () => (armorManager ? armorManager.getConfig() : {}));
+ipcMain.handle('armor:config-set', (_e, partial) => (armorManager ? armorManager.updateConfig(partial || {}) : {}));
+ipcMain.handle('armor:cli', (_e, args) => (armorManager ? armorManager.runCli(Array.isArray(args) ? args : []) : { ok: false, error: 'ArmorManager unavailable' }));
+ipcMain.handle('armor:trae-cli', (_e, args) => (armorManager ? armorManager.runTraeCli(Array.isArray(args) ? args : []) : { ok: false, error: 'ArmorManager unavailable' }));
+ipcMain.handle('armor:test-providers', () => (armorManager ? armorManager.testProviders() : []));
+ipcMain.handle('armor:divert-start', () => (armorManager ? armorManager.startDivert() : {}));
+ipcMain.handle('armor:divert-stop', () => (armorManager ? armorManager.stopDivert() : {}));
+ipcMain.handle('armor:hud-start', () => (armorManager ? armorManager.startHud() : {}));
+ipcMain.handle('armor:hud-stop', () => (armorManager ? armorManager.stopHud() : {}));
+ipcMain.handle('armor:open-hud', async () => {
+  if (!armorManager || !tabManager) return null;
+  const st = await armorManager.startHud();
+  const url = st?.hud?.url || 'http://127.0.0.1:50101/';
+  return tabManager.createTab(url, { activate: true });
+});
+ipcMain.handle('armor:open-dashboard', () => {
+  if (!tabManager) return null;
+  const port = embeddedMcpServer?.port || EMBEDDED_MCP_PORT || 9334;
+  const targetUrl = `http://127.0.0.1:${port}/armor`;
+  for (const t of tabManager.tabs.values()) {
+    if ((t.url || '').startsWith(targetUrl)) {
+      tabManager.switchTab(t.id);
+      return tabManager.listTabs().find((x) => x.id === t.id) || null;
+    }
+  }
+  return tabManager.createTab(targetUrl, { activate: true, profile: 'account' });
+});
 ipcMain.handle('youtube:retry', (_e, jobId) => (youtubeUploader ? youtubeUploader.retryJob(jobId, { autoStart: true }) : null));
 ipcMain.handle('youtube:remove', (_e, jobId) => (youtubeUploader ? youtubeUploader.removeJob(jobId) : null));
 ipcMain.handle('youtube:clear-finished', () => (youtubeUploader ? youtubeUploader.clearFinished() : null));
@@ -933,6 +1065,9 @@ app.on('before-quit', () => {
     if (omniRouteManager.child) {
       omniRouteManager.stop().catch(() => {});
     }
+  }
+  if (armorManager) {
+    armorManager.stopAll().catch(() => {});
   }
   // Force-close all secondary/offscreen BrowserWindows (e.g. Muse slot windows whose close handler hides them)
   try {

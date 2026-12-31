@@ -374,6 +374,130 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // --- Antigravity-style Swarm HTTP API ---
+  if (req.method === 'GET' && url.pathname === '/api/swarm/state') {
+    const swarm = global.__REV_AGENT_SWARM__;
+    if (!swarm || typeof swarm.getSwarmState !== 'function') {
+      return sendJson(res, 503, { ok: false, error: 'AgentSwarmManager swarm API not ready' });
+    }
+    const boardSince = Number(url.searchParams.get('since') || 0);
+    const boardLimit = Number(url.searchParams.get('limit') || 50);
+    return sendJson(res, 200, swarm.getSwarmState({ boardSince, boardLimit }));
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/swarm/task') {
+    try {
+      const raw = await readBody(req);
+      const body = JSON.parse(raw || '{}');
+      const swarm = global.__REV_AGENT_SWARM__;
+      if (!swarm || typeof swarm.createSwarmTask !== 'function') {
+        return sendJson(res, 503, { ok: false, error: 'AgentSwarmManager swarm API not ready' });
+      }
+      const result = await swarm.createSwarmTask({
+        title: body.title,
+        task: body.task,
+        goal: body.goal,
+        dod: body.dod,
+        assignee: body.assignee,
+        role: body.role,
+        ownedFiles: body.ownedFiles,
+        maxRounds: body.maxRounds,
+        requireVerifier: body.requireVerifier,
+        autoDispatch: body.autoDispatch !== false,
+      });
+      return sendJson(res, 200, result);
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/swarm/task/verify') {
+    try {
+      const raw = await readBody(req);
+      const body = JSON.parse(raw || '{}');
+      const swarm = global.__REV_AGENT_SWARM__;
+      if (!swarm || typeof swarm.verifyTask !== 'function') {
+        return sendJson(res, 503, { ok: false, error: 'AgentSwarmManager swarm API not ready' });
+      }
+      const result = await swarm.verifyTask({
+        taskId: body.taskId,
+        passed: body.passed,
+        feedback: body.feedback,
+        verifier: body.verifier,
+        autoDispatch: body.autoDispatch !== false,
+      });
+      return sendJson(res, 200, result);
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/swarm/task/retry') {
+    try {
+      const raw = await readBody(req);
+      const body = JSON.parse(raw || '{}');
+      const swarm = global.__REV_AGENT_SWARM__;
+      if (!swarm || typeof swarm.retryTask !== 'function') {
+        return sendJson(res, 503, { ok: false, error: 'AgentSwarmManager swarm API not ready' });
+      }
+      const result = await swarm.retryTask({
+        taskId: body.taskId,
+        feedback: body.feedback,
+        autoDispatch: body.autoDispatch !== false,
+      });
+      return sendJson(res, 200, result);
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/swarm/board') {
+    try {
+      const raw = await readBody(req);
+      const body = JSON.parse(raw || '{}');
+      const swarm = global.__REV_AGENT_SWARM__;
+      if (!swarm || typeof swarm.postBoardMessage !== 'function') {
+        return sendJson(res, 503, { ok: false, error: 'AgentSwarmManager swarm API not ready' });
+      }
+      const message = swarm.postBoardMessage({
+        from: body.from,
+        to: body.to,
+        taskId: body.taskId,
+        type: body.type,
+        status: body.status,
+        text: body.text,
+        contract: body.contract,
+      });
+      return sendJson(res, 200, { ok: true, message });
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/swarm/board') {
+    const swarm = global.__REV_AGENT_SWARM__;
+    if (!swarm || typeof swarm.getBoard !== 'function') {
+      return sendJson(res, 503, { ok: false, error: 'AgentSwarmManager swarm API not ready' });
+    }
+    const since = Number(url.searchParams.get('since') || 0);
+    const limit = Number(url.searchParams.get('limit') || 50);
+    return sendJson(res, 200, swarm.getBoard({ since, limit }));
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/swarm/reset') {
+    try {
+      const raw = await readBody(req);
+      const body = raw ? JSON.parse(raw) : {};
+      const swarm = global.__REV_AGENT_SWARM__;
+      if (!swarm || typeof swarm.resetSwarm !== 'function') {
+        return sendJson(res, 503, { ok: false, error: 'AgentSwarmManager swarm API not ready' });
+      }
+      return sendJson(res, 200, swarm.resetSwarm({ closeTabs: Boolean(body.closeTabs) }));
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message });
+    }
+  }
+
 function resolveTabManagerTabId(tm, rawTabId, fallbackUrl = '') {
   if (!tm || typeof tm.listTabs !== 'function') return rawTabId || null;
   const tabs = tm.listTabs();

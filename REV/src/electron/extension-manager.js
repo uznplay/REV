@@ -14,12 +14,74 @@ function safeLog(level, ...args) {
   }
 }
 
+function resolveUnpackedPath(targetPath) {
+  const abs = path.resolve(targetPath);
+  if (abs.includes('app.asar') && !abs.includes('app.asar.unpacked')) {
+    const unpacked = abs.replace('app.asar', 'app.asar.unpacked');
+    if (fs.existsSync(unpacked)) return unpacked;
+  }
+  return abs;
+}
+
+function copyDirRecursiveSync(srcDir, dstDir) {
+  fs.mkdirSync(dstDir, { recursive: true });
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    const srcPath = path.join(srcDir, entry.name);
+    const dstPath = path.join(dstDir, entry.name);
+    if (entry.isDirectory()) {
+      copyDirRecursiveSync(srcPath, dstPath);
+    } else if (entry.isFile()) {
+      fs.writeFileSync(dstPath, fs.readFileSync(srcPath));
+    }
+  }
+}
+
 class ExtensionManager {
   constructor(session, baseDir) {
     this.session = session;
     this.extensionsDir = path.join(baseDir, 'extensions');
     fs.mkdirSync(this.extensionsDir, { recursive: true });
     this.loaded = new Map(); // id -> { id, name, version, path }
+  }
+
+  /**
+   * Copy each bundled extension subdirectory into the writable extensionsDir
+   * if missing, missing manifest.json, or bundled version differs from installed copy.
+   * Handles both app.asar.unpacked and plain directories cleanly.
+   */
+  syncBundledExtensions(bundledDir) {
+    const synced = [];
+    if (!bundledDir) return synced;
+    const sourceRoot = resolveUnpackedPath(bundledDir);
+    if (!fs.existsSync(sourceRoot)) {
+      safeLog('warn', `[ExtensionManager] Bundled extensions dir not found: ${sourceRoot}`);
+      return synced;
+    }
+    fs.mkdirSync(this.extensionsDir, { recursive: true });
+    for (const entry of fs.readdirSync(sourceRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const srcExt = path.join(sourceRoot, entry.name);
+      const srcManifestPath = path.join(srcExt, 'manifest.json');
+      if (!fs.existsSync(srcManifestPath)) continue;
+
+      const dstExt = path.join(this.extensionsDir, entry.name);
+      const dstManifestPath = path.join(dstExt, 'manifest.json');
+      const srcManifest = this._readManifest(srcExt);
+      const dstManifest = fs.existsSync(dstManifestPath) ? this._readManifest(dstExt) : null;
+      const shouldCopy =
+        !dstManifest ||
+        (srcManifest?.version && srcManifest.version !== dstManifest.version);
+
+      if (!shouldCopy) continue;
+      try {
+        copyDirRecursiveSync(srcExt, dstExt);
+        synced.push({ name: entry.name, version: srcManifest?.version || null, path: dstExt });
+        safeLog('log', `[ExtensionManager] Synced bundled extension: ${entry.name} -> ${dstExt}`);
+      } catch (err) {
+        safeLog('error', `[ExtensionManager] Failed to sync bundled extension ${entry.name}:`, err?.message || err);
+      }
+    }
+    return synced;
   }
 
   _getExtensionsApi() {
@@ -39,7 +101,7 @@ class ExtensionManager {
   }
 
   async load(extensionPath) {
-    const absPath = path.resolve(extensionPath);
+    const absPath = resolveUnpackedPath(extensionPath);
     if (!fs.existsSync(path.join(absPath, 'manifest.json'))) {
       throw new Error(`manifest.json not found in ${absPath}`);
     }

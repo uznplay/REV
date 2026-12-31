@@ -8,15 +8,9 @@ const btnProfile = document.getElementById('btnProfile');
 const btnExtensions = document.getElementById('btnExtensions');
 const btnDevTools = document.getElementById('btnDevTools');
 const mcpBadge = document.getElementById('mcpBadge');
+const mcpDot = document.getElementById('mcpDot');
 const mcpText = document.getElementById('mcpText');
-const mcpStatusVal = document.getElementById('mcpStatusVal');
-const mcpEndpointVal = document.getElementById('mcpEndpointVal');
-const mcpStatsVal = document.getElementById('mcpStatsVal');
-const mcpCopyUrlBtn = document.getElementById('mcpCopyUrlBtn');
-const mcpCopyJsonBtn = document.getElementById('mcpCopyJsonBtn');
-const mcpCopyFeedback = document.getElementById('mcpCopyFeedback');
-const mcpToolsCountBadge = document.getElementById('mcpToolsCountBadge');
-const mcpToolsListBox = document.getElementById('mcpToolsListBox');
+const museMcpDot = document.getElementById('museMcpDot');
 const addonsPanel = document.getElementById('addonsPanel');
 const extList = document.getElementById('extList');
 const usList = document.getElementById('usList');
@@ -42,14 +36,11 @@ const omniPanes = {
   apps: document.getElementById('omniPaneApps'),
   router: document.getElementById('omniPaneRouter'),
   models: document.getElementById('omniPaneModels'),
-  mcp: document.getElementById('omniPaneMcp'),
+  armor: document.getElementById('omniPaneArmor'),
   settings: document.getElementById('omniPaneSettings'),
 };
 
 // YouTube Auto-Uploader UI elements
-const ytBadge = document.getElementById('ytBadge');
-const ytDot = document.getElementById('ytDot');
-const ytBadgeText = document.getElementById('ytBadgeText');
 const ytStatusText = document.getElementById('ytStatusText');
 const ytOpenDashBtn = document.getElementById('ytOpenDashBtn');
 const ytOpenStudioBtn = document.getElementById('ytOpenStudioBtn');
@@ -97,6 +88,8 @@ const ytCopyMcpJsonBtn = document.getElementById('ytCopyMcpJsonBtn');
 const ytNgrokTokenMask = document.getElementById('ytNgrokTokenMask');
 const ytNgrokTokenInput = document.getElementById('ytNgrokTokenInput');
 const ytNgrokRestartBtn = document.getElementById('ytNgrokRestartBtn');
+const ytNgrokMissingHint = document.getElementById('ytNgrokMissingHint');
+const ytQuickInstallNgrokBtn = document.getElementById('ytQuickInstallNgrokBtn');
 const ytMcpFeedback = document.getElementById('ytMcpFeedback');
 const ytUpdateStatus = document.getElementById('ytUpdateStatus');
 const ytCheckUpdateBtn = document.getElementById('ytCheckUpdateBtn');
@@ -501,14 +494,7 @@ function setOmniSidebarOpen(open) {
 }
 
 omniBadge.addEventListener('click', () => setOmniSidebarOpen(!omniOpen));
-ytBadge.addEventListener('click', () => {
-  setAppMode('youtube');
-});
-mcpBadge.addEventListener('click', () => {
-  if (!omniOpen) setOmniSidebarOpen(true);
-  const mcpTabBtn = omniTabBtns.find((b) => b.getAttribute('data-omni-tab') === 'mcp');
-  if (mcpTabBtn) mcpTabBtn.click();
-});
+mcpBadge.addEventListener('click', () => toggleMcpModal());
 omniCloseBtn.addEventListener('click', () => setOmniSidebarOpen(false));
 omniOpenDashBtn.addEventListener('click', () => {
   if (!omniOpen) setOmniSidebarOpen(true);
@@ -554,9 +540,11 @@ for (const btn of omniTabBtns) {
     }
     if (target === 'router') refreshOmniLogs();
     if (target === 'models') renderModelsList();
-    if (target === 'mcp') refreshEmbeddedMcp();
+    if (target === 'armor') {
+      refreshArmorStatus();
+      refreshArmorLogs();
+    }
     if (target === 'youtube') refreshYoutubeState();
-    ytBadge.classList.toggle('active', omniOpen && target === 'youtube');
   });
 }
 
@@ -568,39 +556,9 @@ function renderEmbeddedMcp(st) {
   mcpText.textContent = st.running
     ? `MCP :${st.port}${st.requestCount > 0 ? ` (${st.requestCount})` : ''}`
     : 'MCP OFF';
-  const mcpDotEl = mcpBadge.querySelector('.mcp-dot');
-  if (mcpDotEl) {
-    mcpDotEl.style.background = st.running ? '#48bb78' : '#f56565';
-  }
-  mcpStatusVal.textContent = st.running
-    ? 'running (embedded)'
-    : st.lastError
-      ? `stopped (${st.lastError})`
-      : 'stopped';
-  mcpStatusVal.style.color = st.running ? '#68d391' : '#f56565';
-  mcpEndpointVal.textContent = st.endpoint || 'http://127.0.0.1:9334/mcp';
-  mcpStatsVal.textContent = `${st.toolsCount || 0} tools / ${st.requestCount || 0} reqs`;
-  mcpToolsCountBadge.textContent = String(st.toolsCount || 0);
-
-  if (Array.isArray(st.tools) && mcpToolsListBox.childElementCount !== st.tools.length) {
-    mcpToolsListBox.innerHTML = '';
-    for (const t of st.tools) {
-      const row = document.createElement('div');
-      row.className = 'model-item';
-      row.style.flexDirection = 'column';
-      row.style.alignItems = 'flex-start';
-      row.style.gap = '3px';
-      const nameEl = document.createElement('div');
-      nameEl.className = 'model-id';
-      nameEl.textContent = t.name;
-      const descEl = document.createElement('div');
-      descEl.style.fontSize = '11px';
-      descEl.style.color = '#8b949e';
-      descEl.textContent = t.description || '';
-      row.appendChild(nameEl);
-      row.appendChild(descEl);
-      mcpToolsListBox.appendChild(row);
-    }
+  if (mcpDot) {
+    mcpDot.classList.toggle('live', Boolean(st.running));
+    mcpDot.classList.toggle('offline', !st.running);
   }
 }
 
@@ -612,31 +570,6 @@ async function refreshEmbeddedMcp() {
     /* ignore */
   }
 }
-
-mcpCopyUrlBtn.addEventListener('click', async () => {
-  const url = currentEmbeddedMcp?.endpoint || 'http://127.0.0.1:9334/mcp';
-  await navigator.clipboard.writeText(url);
-  mcpCopyFeedback.textContent = 'Đã copy URL!';
-  setTimeout(() => (mcpCopyFeedback.textContent = ''), 2000);
-});
-
-mcpCopyJsonBtn.addEventListener('click', async () => {
-  const url = currentEmbeddedMcp?.endpoint || 'http://127.0.0.1:9334/mcp';
-  const cfg = JSON.stringify(
-    {
-      mcpServers: {
-        'rev-browser': {
-          url,
-        },
-      },
-    },
-    null,
-    2
-  );
-  await navigator.clipboard.writeText(cfg);
-  mcpCopyFeedback.textContent = 'Đã copy JSON!';
-  setTimeout(() => (mcpCopyFeedback.textContent = ''), 2000);
-});
 
 function renderOmniStatus(st) {
   if (!st) return;
@@ -915,18 +848,13 @@ function renderYoutubeState(state) {
   const logs = Array.isArray(state.logs) ? state.logs : [];
   const pendingCount = jobs.filter((j) => j.status === 'pending').length;
 
-  ytDot.style.display = state.running ? 'inline-block' : 'none';
-  ytDot.classList.toggle('running', Boolean(state.running));
   if (state.running) {
-    ytBadgeText.textContent = 'YT Đang đăng...';
     ytStatusText.textContent = state.stopRequested ? 'Đang dừng...' : 'Đang tự động đăng video...';
     ytStatusText.style.color = '#facc15';
   } else if (pendingCount > 0) {
-    ytBadgeText.textContent = `Auto YouTube (${pendingCount}) →`;
     ytStatusText.textContent = `Sẵn sàng (${pendingCount} video đang chờ)`;
     ytStatusText.style.color = '#93c5fd';
   } else {
-    ytBadgeText.textContent = 'Auto YouTube →';
     ytStatusText.textContent = 'Sẵn sàng';
     ytStatusText.style.color = '#68d391';
   }
@@ -1277,22 +1205,8 @@ chooseRevBrowser.addEventListener('click', () => setAppMode('browser'));
         return;
       }
 
-      // Every time the app opens, re-check HMA installation + active HMA License (auto-disables if uninstalled/unlicensed)
-      const hmaRes = await fetch('http://127.0.0.1:9334/api/muse/hma/startup-check', { method: 'POST' });
-      if (hmaRes.ok) {
-        const hmaCheck = await hmaRes.json();
-        if (hmaCheck?.shouldPromptOnboarding && hmaCheck?.usable && hmaModal) {
-          const h = hmaCheck.hma || {};
-          if (hmaLicBadge) {
-            hmaLicBadge.textContent = h.walletKeyMasked
-              ? `(${h.licenseType || 'active'} · ${h.walletKeyMasked})`
-              : `(${h.licenseType || 'active'})`;
-          }
-          if (hmaCheckbox) hmaCheckbox.checked = true;
-          hmaModal.classList.add('open');
-          try { await window.revBrowser?.setTabsHidden?.(true); } catch {}
-        }
-      }
+      // On-demand only: do NOT call /api/muse/hma/startup-check on boot so Muse Studio stays idle
+      // until the user enters Muse Studio mode or calls a muse_* MCP tool.
       return;
     } catch {
       await new Promise((r) => setTimeout(r, 900));
@@ -1300,17 +1214,7 @@ chooseRevBrowser.addEventListener('click', () => setAppMode('browser'));
   }
 })();
 btnModeSwitch.addEventListener('click', () => setAppMode('launcher'));
-document.getElementById('museModeMcpBtn')?.addEventListener('click', async () => {
-  const willOpen = !ytMcpModal.classList.contains('open');
-  ytMcpModal.classList.toggle('open', willOpen);
-  if (willOpen) {
-    await window.revBrowser.setTabsHidden(true);
-    await refreshYtNgrokStatus();
-    await refreshComponentsStatus();
-  } else {
-    await window.revBrowser.setTabsHidden(false);
-  }
-});
+document.getElementById('museModeMcpBtn')?.addEventListener('click', () => toggleMcpModal());
 document.getElementById('museModeTrayBtn')?.addEventListener('click', () => window.revBrowser.minimizeToTray());
 document.getElementById('ytModeTrayBtn')?.addEventListener('click', () => window.revBrowser.minimizeToTray());
 document.getElementById('museModeSplitBtn')?.addEventListener('click', () => setAppMode('launcher'));
@@ -1353,16 +1257,31 @@ async function refreshYtNgrokStatus() {
     currentYtLocalMcpUrl = st.localMcpUrl || 'http://127.0.0.1:9334/mcp';
     currentYtMcpUrl = st.running && st.mcpUrl ? st.mcpUrl : '';
     ytLocalMcpUrlDisplay.textContent = currentYtLocalMcpUrl;
-    ytMcpUrlDisplay.textContent = currentYtMcpUrl || 'Chưa bật ngrok';
+    const ngrokNotInstalled = st.installed === false;
+    if (ytNgrokMissingHint) {
+      ytNgrokMissingHint.classList.toggle('show', ngrokNotInstalled);
+    }
+    ytMcpUrlDisplay.textContent = currentYtMcpUrl || (ngrokNotInstalled ? 'Chưa cài ngrok' : 'Chưa bật ngrok');
     ytCopyMcpUrlBtn.disabled = !currentYtMcpUrl;
     ytCopyMcpJsonBtn.disabled = !currentYtMcpUrl;
     ytNgrokTokenMask.textContent = st.maskedToken || 'chưa đặt';
-    ytMcpDot.classList.toggle('live', Boolean(st.running));
-    if (st.running) {
+    const isLive = Boolean(st.running);
+    ytMcpDot.classList.toggle('live', isLive);
+    if (museMcpDot) museMcpDot.classList.toggle('live', isLive);
+    if (mcpDot && isLive) {
+      mcpDot.classList.add('live');
+      mcpDot.classList.remove('offline');
+    }
+    if (isLive) {
       ytNgrokBadge.textContent = `NGROK LIVE · ${st.toolsCount || 0} tools`;
       ytNgrokBadge.style.color = '#4ade80';
       ytNgrokBadge.style.borderColor = '#166534';
       ytNgrokBadge.style.background = '#052e16';
+    } else if (ngrokNotInstalled) {
+      ytNgrokBadge.textContent = `NO NGROK · ${st.toolsCount || 0} tools`;
+      ytNgrokBadge.style.color = '#fbbf24';
+      ytNgrokBadge.style.borderColor = 'rgba(245, 158, 11, 0.35)';
+      ytNgrokBadge.style.background = 'rgba(245, 158, 11, 0.1)';
     } else {
       ytNgrokBadge.textContent = `LOCAL · ${st.toolsCount || 0} tools`;
       ytNgrokBadge.style.color = '#a1a1aa';
@@ -1373,23 +1292,38 @@ async function refreshYtNgrokStatus() {
     ytNgrokBadge.textContent = 'OFFLINE';
     ytNgrokBadge.style.color = '#f87171';
     ytMcpDot.classList.remove('live');
+    if (museMcpDot) museMcpDot.classList.remove('live');
+    if (mcpDot && !currentEmbeddedMcp?.running) {
+      mcpDot.classList.remove('live');
+      mcpDot.classList.add('offline');
+    }
   }
 }
 
-ytModeMcpBtn.addEventListener('click', async () => {
+async function toggleMcpModal() {
   const willOpen = !ytMcpModal.classList.contains('open');
-  ytMcpModal.classList.toggle('open', willOpen);
   if (willOpen) {
+    if (typeof closeSwarmModal === 'function' && swarmModal?.classList.contains('open')) {
+      swarmModal.classList.remove('open');
+      swarmBadge?.classList.remove('active');
+    }
+    if (extMenuOpen) setExtMenuOpen(false);
+    if (addonsOpen) closeAddonsPanel();
+    ytMcpModal.classList.add('open');
     await window.revBrowser.setTabsHidden(true);
     await refreshYtNgrokStatus();
+    await refreshEmbeddedMcp();
+    await refreshComponentsStatus();
   } else {
-    await window.revBrowser.setTabsHidden(false);
+    await closeYtMcpModal();
   }
-});
+}
+
+ytModeMcpBtn.addEventListener('click', () => toggleMcpModal());
 
 async function closeYtMcpModal() {
   ytMcpModal.classList.remove('open');
-  if (currentAppMode === 'youtube' || currentAppMode === 'muse') {
+  if (currentAppMode !== 'launcher') {
     await window.revBrowser.setTabsHidden(false);
   }
 }
@@ -1542,6 +1476,50 @@ const ytCompProgressText = document.getElementById('ytCompProgressText');
 const ytCompProgressPct = document.getElementById('ytCompProgressPct');
 const ytCompProgressFill = document.getElementById('ytCompProgressFill');
 
+function escapeCompAttr(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+async function uninstallComponentById(compId, compLabel, btnEl) {
+  const label = compLabel || compId;
+  const extra = compId === 'ngrok' ? '\nTunnel ngrok đang chạy (nếu có) sẽ được dừng trước.' : '';
+  if (!window.confirm(`Gỡ component "${label}"?${extra}\nThư mục đã cài sẽ bị xóa.`)) {
+    return;
+  }
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = 'Đang gỡ...';
+  }
+  try {
+    let out;
+    if (window.revBrowser?.components?.uninstall) {
+      out = await window.revBrowser.components.uninstall(compId);
+    } else {
+      const res = await fetch('http://127.0.0.1:9334/api/components/uninstall', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: compId }),
+      });
+      out = await res.json();
+    }
+    if (!out?.ok) throw new Error(out?.error || `Không thể gỡ ${label}`);
+    setYtMcpFeedback(`Đã gỡ ${out.label || label}!`);
+  } catch (err) {
+    setYtMcpFeedback(err.message || `Lỗi gỡ ${label}`, true);
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = 'Gỡ';
+    }
+  } finally {
+    await refreshComponentsStatus();
+    await refreshYtNgrokStatus();
+  }
+}
+
 async function refreshComponentsStatus() {
   try {
     const res = await fetch('http://127.0.0.1:9334/api/components/status');
@@ -1549,11 +1527,14 @@ async function refreshComponentsStatus() {
     if (!data?.ok) return data;
     if (ytCompPills && Array.isArray(data.items)) {
       ytCompPills.innerHTML = data.items
-        .map((c) =>
-          c.installed
-            ? `<span class="yt-comp-pill installed" title="${c.label} đã cài">&#10003; ${c.label}</span>`
-            : `<button type="button" class="yt-comp-pill clickable" data-comp-id="${c.id}" title="Bấm để tải riêng ${c.label}">&#8595; ${c.label}</button>`
-        )
+        .map((c) => {
+          const safeId = escapeCompAttr(c.id);
+          const safeLabel = escapeCompAttr(c.label);
+          if (c.installed) {
+            return `<span class="yt-comp-pill installed" title="${safeLabel} đã cài"><span>&#10003; ${safeLabel}</span><button type="button" class="yt-comp-remove-btn" data-comp-uninstall="${safeId}" data-comp-label="${safeLabel}" title="Gỡ ${safeLabel}">Gỡ</button></span>`;
+          }
+          return `<button type="button" class="yt-comp-pill clickable" data-comp-id="${safeId}" title="Bấm để tải riêng ${safeLabel}">&#8595; ${safeLabel}</button>`;
+        })
         .join('');
     }
     if (ytInstallCompBtn) {
@@ -1617,11 +1598,36 @@ async function installComponentById(targetId = 'all') {
     }
   } finally {
     await refreshComponentsStatus();
+    await refreshYtNgrokStatus();
   }
+}
+
+if (ytQuickInstallNgrokBtn) {
+  ytQuickInstallNgrokBtn.addEventListener('click', async () => {
+    ytQuickInstallNgrokBtn.disabled = true;
+    ytQuickInstallNgrokBtn.textContent = 'Đang cài...';
+    try {
+      await installComponentById('ngrok');
+      setYtMcpFeedback('Đã cài xong ngrok Tunnel!');
+    } catch (err) {
+      if (ytCompProgressText) ytCompProgressText.textContent = err.message;
+      setYtMcpFeedback(err.message, true);
+    } finally {
+      ytQuickInstallNgrokBtn.disabled = false;
+      ytQuickInstallNgrokBtn.innerHTML = '&#8595; Cài ngrok';
+    }
+  });
 }
 
 if (ytCompPills) {
   ytCompPills.addEventListener('click', async (e) => {
+    const removeBtn = e.target.closest('[data-comp-uninstall]');
+    if (removeBtn) {
+      const compId = removeBtn.getAttribute('data-comp-uninstall');
+      const compLabel = removeBtn.getAttribute('data-comp-label');
+      await uninstallComponentById(compId, compLabel, removeBtn);
+      return;
+    }
     const btn = e.target.closest('[data-comp-id]');
     if (!btn) return;
     const compId = btn.getAttribute('data-comp-id');
@@ -1671,6 +1677,265 @@ refreshOmniStatus();
 refreshEmbeddedMcp();
 refreshYoutubeState();
 
+if (window.revBrowser.armor?.onStatusUpdated) {
+  window.revBrowser.armor.onStatusUpdated((st) => renderArmorStatus(st));
+}
+
+// Armor / Divert HUD controls
+const armorDivertStatusVal = document.getElementById('armorDivertStatusVal');
+const armorBadge = document.getElementById('armorBadge');
+const armorTopDot = document.getElementById('armorTopDot');
+const armorBadgeText = document.getElementById('armorBadgeText');
+if (armorBadge) {
+  armorBadge.addEventListener('click', () => {
+    if (window.revBrowser.armor?.openDashboard) {
+      window.revBrowser.armor.openDashboard();
+    }
+  });
+}
+const armorHudStatusVal = document.getElementById('armorHudStatusVal');
+const armorDivertStartBtn = document.getElementById('armorDivertStartBtn');
+const armorDivertStopBtn = document.getElementById('armorDivertStopBtn');
+const armorHudOpenBtn = document.getElementById('armorHudOpenBtn');
+const armorHudStopBtn = document.getElementById('armorHudStopBtn');
+const armorAutoStartDivertCheck = document.getElementById('armorAutoStartDivertCheck');
+const armorHostTargetSelect = document.getElementById('armorHostTargetSelect');
+const armorNativeOnlyCheck = document.getElementById('armorNativeOnlyCheck');
+const armorOneClickInstallBtn = document.getElementById('armorOneClickInstallBtn');
+const armorOneClickUninstallBtn = document.getElementById('armorOneClickUninstallBtn');
+const armorHostStatusBtn = document.getElementById('armorHostStatusBtn');
+const armorFrameSelect = document.getElementById('armorFrameSelect');
+const armorModeSelect = document.getElementById('armorModeSelect');
+const armorCustomApiCheck = document.getElementById('armorCustomApiCheck');
+const armorCustomModeSelect = document.getElementById('armorCustomModeSelect');
+const armorCustomRotateSelect = document.getElementById('armorCustomRotateSelect');
+const armorSaveCfgBtn = document.getElementById('armorSaveCfgBtn');
+const armorSaveFeedback = document.getElementById('armorSaveFeedback');
+const armorProvidersList = document.getElementById('armorProvidersList');
+const armorTestProvidersBtn = document.getElementById('armorTestProvidersBtn');
+const armorToggleAddProviderBtn = document.getElementById('armorToggleAddProviderBtn');
+const armorAddProviderForm = document.getElementById('armorAddProviderForm');
+const armorNewProvName = document.getElementById('armorNewProvName');
+const armorNewProvProto = document.getElementById('armorNewProvProto');
+const armorNewProvUrl = document.getElementById('armorNewProvUrl');
+const armorNewProvKey = document.getElementById('armorNewProvKey');
+const armorNewProvModel = document.getElementById('armorNewProvModel');
+const armorAddProviderSaveBtn = document.getElementById('armorAddProviderSaveBtn');
+const armorCliStatusBtn = document.getElementById('armorCliStatusBtn');
+const armorCliVerifyBtn = document.getElementById('armorCliVerifyBtn');
+const armorCliDoctorBtn = document.getElementById('armorCliDoctorBtn');
+const armorCliReanchorBtn = document.getElementById('armorCliReanchorBtn');
+const armorClearLogsBtn = document.getElementById('armorClearLogsBtn');
+const armorLogBox = document.getElementById('armorLogBox');
+
+let cachedArmorProviders = [];
+
+function maskApiKey(k) {
+  const s = String(k || '').trim();
+  if (s.length <= 10) return s ? '***' : '(trống)';
+  return `${s.slice(0, 6)}...${s.slice(-4)}`;
+}
+
+function renderArmorProviders(providers = []) {
+  cachedArmorProviders = Array.isArray(providers) ? providers : [];
+  if (!armorProvidersList) return;
+  if (!cachedArmorProviders.length) {
+    armorProvidersList.innerHTML = '<div style="font-size:11.5px; color:#94a3b8;">Chưa có provider nào.</div>';
+    return;
+  }
+  armorProvidersList.innerHTML = '';
+  cachedArmorProviders.forEach((p, idx) => {
+    const card = document.createElement('div');
+    card.style.cssText = 'padding:8px; border-radius:6px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.08); display:flex; flex-direction:column; gap:4px; font-size:11.5px;';
+
+    const top = document.createElement('div');
+    top.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:6px;';
+    const title = document.createElement('span');
+    title.style.fontWeight = '600';
+    title.style.color = p.enabled !== false ? '#68d391' : '#94a3b8';
+    title.textContent = `${p.name || 'Provider ' + (idx + 1)} [${p.protocol || 'openai'}]`;
+
+    const actions = document.createElement('div');
+    actions.style.cssText = 'display:flex; gap:4px;';
+    const toggleBtn = document.createElement('button');
+    toggleBtn.className = 'mini-btn';
+    toggleBtn.textContent = p.enabled !== false ? 'Tắt' : 'Bật';
+    toggleBtn.onclick = async () => {
+      const next = cachedArmorProviders.map((item, i) => (i === idx ? { ...item, enabled: item.enabled === false } : item));
+      await window.revBrowser.armor.setConfig({ divert: { customApi: { providers: next } } });
+      refreshArmorStatus();
+    };
+    const delBtn = document.createElement('button');
+    delBtn.className = 'mini-btn danger';
+    delBtn.textContent = 'Xóa';
+    delBtn.onclick = async () => {
+      const next = cachedArmorProviders.filter((_, i) => i !== idx);
+      await window.revBrowser.armor.setConfig({ divert: { customApi: { providers: next } } });
+      refreshArmorStatus();
+    };
+    actions.append(toggleBtn, delBtn);
+    top.append(title, actions);
+
+    const meta = document.createElement('div');
+    meta.style.cssText = 'color:#cbd5e1; word-break:break-all; font-size:11px;';
+    meta.textContent = `URL: ${p.baseUrl || '-'} | Key: ${maskApiKey(p.apiKey)}`;
+
+    const models = document.createElement('div');
+    models.style.cssText = 'color:#94a3b8; word-break:break-word; font-size:11px;';
+    models.textContent = `Model: ${p.model || p.models || '-'}`;
+
+    card.append(top, meta, models);
+    armorProvidersList.appendChild(card);
+  });
+}
+
+function renderArmorStatus(st) {
+  if (!st || !armorDivertStatusVal) return;
+  const divertUp = Boolean(st.divert?.running);
+  if (armorTopDot) {
+    armorTopDot.classList.toggle('live', divertUp);
+    armorTopDot.classList.toggle('offline', !divertUp);
+  }
+  if (armorBadgeText) {
+    armorBadgeText.textContent = divertUp ? `Armor :${st.divert.port}` : 'Armor';
+  }
+  armorDivertStatusVal.textContent = divertUp ? `running (:${st.divert.port})` : 'stopped';
+  armorDivertStatusVal.style.color = st.divert?.running ? '#68d391' : '#f87171';
+  armorHudStatusVal.textContent = st.hud?.running ? `running (:${st.hud.port})` : 'stopped';
+  armorHudStatusVal.style.color = st.hud?.running ? '#68d391' : '#94a3b8';
+}
+
+async function refreshArmorStatus() {
+  if (!window.revBrowser.armor) return;
+  const [st, cfg] = await Promise.all([
+    window.revBrowser.armor.getStatus(),
+    window.revBrowser.armor.getConfig(),
+  ]);
+  renderArmorStatus(st);
+  if (armorAutoStartDivertCheck) armorAutoStartDivertCheck.checked = Boolean(cfg?.autoStartDivert);
+  if (cfg?.divert) {
+    if (armorFrameSelect) armorFrameSelect.value = cfg.divert.frame || 'auto';
+    if (armorModeSelect) armorModeSelect.value = cfg.divert.mode || 'inject';
+    if (armorCustomApiCheck) armorCustomApiCheck.checked = Boolean(cfg.divert.customApi?.enabled);
+    if (armorCustomModeSelect) armorCustomModeSelect.value = cfg.divert.customApi?.mode || 'hybrid';
+    if (armorCustomRotateSelect) armorCustomRotateSelect.value = cfg.divert.customApi?.rotate || 'round-robin';
+    renderArmorProviders(cfg.divert.customApi?.providers || []);
+  }
+}
+
+async function refreshArmorLogs() {
+  if (!window.revBrowser.armor || !armorLogBox) return;
+  const logs = await window.revBrowser.armor.getLogs();
+  armorLogBox.textContent = Array.isArray(logs) && logs.length ? logs.join('\n') : 'Chưa có log Armor.';
+}
+
+armorDivertStartBtn?.addEventListener('click', async () => {
+  renderArmorStatus(await window.revBrowser.armor.divertStart());
+  refreshArmorLogs();
+});
+armorDivertStopBtn?.addEventListener('click', async () => {
+  renderArmorStatus(await window.revBrowser.armor.divertStop());
+  refreshArmorLogs();
+});
+armorHudOpenBtn?.addEventListener('click', async () => {
+  await window.revBrowser.armor.openHud();
+  refreshArmorStatus();
+});
+armorHudStopBtn?.addEventListener('click', async () => {
+  renderArmorStatus(await window.revBrowser.armor.hudStop());
+});
+armorSaveCfgBtn?.addEventListener('click', async () => {
+  await window.revBrowser.armor.setConfig({
+    autoStartDivert: Boolean(armorAutoStartDivertCheck?.checked),
+    divert: {
+      frame: armorFrameSelect?.value || 'auto',
+      mode: armorModeSelect?.value || 'inject',
+      customApi: {
+        enabled: Boolean(armorCustomApiCheck?.checked),
+        mode: armorCustomModeSelect?.value || 'hybrid',
+        rotate: armorCustomRotateSelect?.value || 'round-robin',
+      },
+    },
+  });
+  if (armorSaveFeedback) {
+    armorSaveFeedback.textContent = 'Đã lưu!';
+    setTimeout(() => { armorSaveFeedback.textContent = ''; }, 2000);
+  }
+  refreshArmorStatus();
+});
+armorOneClickInstallBtn?.addEventListener('click', async () => {
+  const target = armorHostTargetSelect?.value || 'antigravity';
+  const nativeOnly = Boolean(armorNativeOnlyCheck?.checked);
+  if (armorLogBox) armorLogBox.textContent = `Đang cài đặt 1-Click cho ${target}...`;
+  const res = target === 'trae'
+    ? await window.revBrowser.armor.runTraeCli(['install', '--apply'])
+    : await window.revBrowser.armor.runCli(nativeOnly ? ['install', '--native', '--apply'] : ['install', '--apply']);
+  if (armorLogBox) armorLogBox.textContent = res.output || res.error || '(xong)';
+  refreshArmorStatus();
+});
+armorOneClickUninstallBtn?.addEventListener('click', async () => {
+  const target = armorHostTargetSelect?.value || 'antigravity';
+  if (armorLogBox) armorLogBox.textContent = `Đang gỡ cài đặt cho ${target}...`;
+  const res = target === 'trae'
+    ? await window.revBrowser.armor.runTraeCli(['rollback'])
+    : await window.revBrowser.armor.runCli(['uninstall', '--apply']);
+  if (armorLogBox) armorLogBox.textContent = res.output || res.error || '(xong)';
+  refreshArmorStatus();
+});
+armorHostStatusBtn?.addEventListener('click', async () => {
+  const target = armorHostTargetSelect?.value || 'antigravity';
+  if (armorLogBox) armorLogBox.textContent = `Đang kiểm tra ${target}...`;
+  const res = target === 'trae'
+    ? await window.revBrowser.armor.runTraeCli(['status'])
+    : await window.revBrowser.armor.runCli(['status']);
+  if (armorLogBox) armorLogBox.textContent = res.output || res.error || '(trống)';
+});
+armorToggleAddProviderBtn?.addEventListener('click', () => {
+  if (!armorAddProviderForm) return;
+  armorAddProviderForm.style.display = armorAddProviderForm.style.display === 'none' ? 'flex' : 'none';
+});
+armorAddProviderSaveBtn?.addEventListener('click', async () => {
+  const name = armorNewProvName?.value.trim() || `Provider ${cachedArmorProviders.length + 1}`;
+  const protocol = armorNewProvProto?.value || 'openai';
+  const baseUrl = armorNewProvUrl?.value.trim() || '';
+  const apiKey = armorNewProvKey?.value.trim() || '';
+  const model = armorNewProvModel?.value.trim() || '';
+  if (!baseUrl) return;
+  const next = [...cachedArmorProviders, { enabled: true, name, protocol, baseUrl, apiKey, model }];
+  await window.revBrowser.armor.setConfig({ divert: { customApi: { providers: next } } });
+  if (armorNewProvName) armorNewProvName.value = '';
+  if (armorNewProvUrl) armorNewProvUrl.value = '';
+  if (armorNewProvKey) armorNewProvKey.value = '';
+  if (armorNewProvModel) armorNewProvModel.value = '';
+  if (armorAddProviderForm) armorAddProviderForm.style.display = 'none';
+  refreshArmorStatus();
+});
+armorTestProvidersBtn?.addEventListener('click', async () => {
+  if (armorLogBox) armorLogBox.textContent = 'Đang kiểm tra kết nối API Providers...';
+  const results = await window.revBrowser.armor.testProviders();
+  if (armorLogBox) {
+    armorLogBox.textContent = Array.isArray(results) && results.length
+      ? results.map((r) => `${r.ok ? 'OK  ' : 'FAIL'} ${r.name} [${r.protocol || '-'}] -> ${r.detail}`).join('\n')
+      : 'Không có provider nào để test.';
+  }
+});
+for (const [btn, args] of [
+  [armorCliStatusBtn, ['status']],
+  [armorCliVerifyBtn, ['verify']],
+  [armorCliDoctorBtn, ['doctor']],
+  [armorCliReanchorBtn, ['reanchor']],
+]) {
+  btn?.addEventListener('click', async () => {
+    if (armorLogBox) armorLogBox.textContent = `Đang chạy agarmor ${args.join(' ')}...`;
+    const res = await window.revBrowser.armor.runCli(args);
+    if (armorLogBox) armorLogBox.textContent = res.output || res.error || '(trống)';
+  });
+}
+armorClearLogsBtn?.addEventListener('click', async () => {
+  await window.revBrowser.armor.clearLogs();
+  refreshArmorLogs();
+});
+
 window.revBrowser.getState().then((state) => {
   renderTabs({ tabs: state.tabs, activeTabId: state.activeTabId });
   renderProfileBtn(state.profile?.activeProfile);
@@ -1681,3 +1946,401 @@ window.revBrowser.getState().then((state) => {
   }
   refreshAddons();
 });
+
+// ---------------- Swarm Manager UI (Coordinator · Worker · Verifier) ----------------
+const SWARM_API_BASE = 'http://127.0.0.1:11438';
+const swarmBadge = document.getElementById('swarmBadge');
+const swarmDot = document.getElementById('swarmDot');
+const swarmBadgeText = document.getElementById('swarmBadgeText');
+const swarmModal = document.getElementById('swarmModal');
+const swarmCloseBtn = document.getElementById('swarmCloseBtn');
+const swarmRefreshBtn = document.getElementById('swarmRefreshBtn');
+const swarmResetBtn = document.getElementById('swarmResetBtn');
+const swarmSummaryPill = document.getElementById('swarmSummaryPill');
+const swarmFeedback = document.getElementById('swarmFeedback');
+const swarmConflictBar = document.getElementById('swarmConflictBar');
+const swarmLoopBadge = document.getElementById('swarmLoopBadge');
+const swarmAgentsGrid = document.getElementById('swarmAgentsGrid');
+const swarmTaskForm = document.getElementById('swarmTaskForm');
+const swarmTaskTitle = document.getElementById('swarmTaskTitle');
+const swarmTaskAssignee = document.getElementById('swarmTaskAssignee');
+const swarmTaskGoal = document.getElementById('swarmTaskGoal');
+const swarmTaskDetail = document.getElementById('swarmTaskDetail');
+const swarmTaskFiles = document.getElementById('swarmTaskFiles');
+const swarmTaskRole = document.getElementById('swarmTaskRole');
+const swarmTaskMaxRounds = document.getElementById('swarmTaskMaxRounds');
+const swarmTaskRequireVerifier = document.getElementById('swarmTaskRequireVerifier');
+const swarmAssignBtn = document.getElementById('swarmAssignBtn');
+const swarmTasksCount = document.getElementById('swarmTasksCount');
+const swarmTasksList = document.getElementById('swarmTasksList');
+const swarmBoardSeqBadge = document.getElementById('swarmBoardSeqBadge');
+const swarmBoardList = document.getElementById('swarmBoardList');
+const swarmBoardForm = document.getElementById('swarmBoardForm');
+const swarmBoardFrom = document.getElementById('swarmBoardFrom');
+const swarmBoardTo = document.getElementById('swarmBoardTo');
+const swarmBoardText = document.getElementById('swarmBoardText');
+
+let swarmPollTimer = null;
+
+function setSwarmFeedback(msg, isError = false) {
+  if (!swarmFeedback) return;
+  swarmFeedback.textContent = msg || '';
+  swarmFeedback.style.color = isError ? '#f87171' : '#4ade80';
+  if (msg) {
+    setTimeout(() => {
+      if (swarmFeedback.textContent === msg) swarmFeedback.textContent = '';
+    }, 3500);
+  }
+}
+
+async function swarmApiFetch(path, method = 'GET', body = null) {
+  const opts = { method, headers: {} };
+  if (body !== null) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(`${SWARM_API_BASE}${path}`, opts);
+  const data = await res.json();
+  if (!res.ok && data?.ok !== false) {
+    throw new Error(data?.error || `HTTP ${res.status}`);
+  }
+  return data;
+}
+
+const swarmClient = {
+  async getState() {
+    if (window.revBrowser?.swarm?.getState) return window.revBrowser.swarm.getState();
+    return swarmApiFetch('/api/swarm/state');
+  },
+  async createTask(payload) {
+    if (window.revBrowser?.swarm?.createTask) return window.revBrowser.swarm.createTask(payload);
+    return swarmApiFetch('/api/swarm/task', 'POST', payload);
+  },
+  async verifyTask(payload) {
+    if (window.revBrowser?.swarm?.verifyTask) return window.revBrowser.swarm.verifyTask(payload);
+    return swarmApiFetch('/api/swarm/task/verify', 'POST', payload);
+  },
+  async retryTask(payload) {
+    if (window.revBrowser?.swarm?.retryTask) return window.revBrowser.swarm.retryTask(payload);
+    return swarmApiFetch('/api/swarm/task/retry', 'POST', payload);
+  },
+  async postBoard(payload) {
+    if (window.revBrowser?.swarm?.postBoard) return window.revBrowser.swarm.postBoard(payload);
+    return swarmApiFetch('/api/swarm/board', 'POST', payload);
+  },
+  async reset(payload = {}) {
+    if (window.revBrowser?.swarm?.reset) return window.revBrowser.swarm.reset(payload);
+    return swarmApiFetch('/api/swarm/reset', 'POST', payload);
+  },
+};
+
+function renderSwarmContract(contract) {
+  if (!contract || typeof contract !== 'object') return '';
+  const files = Array.isArray(contract.files_changed) && contract.files_changed.length
+    ? contract.files_changed.map((f) => escapeCompAttr(f)).join(', ')
+    : '(không có)';
+  const blockers = Array.isArray(contract.blockers) && contract.blockers.length
+    ? contract.blockers.map((b) => escapeCompAttr(b)).join('; ')
+    : '';
+  return `<div class="swarm-contract-box">
+    <div>status: <strong>${escapeCompAttr(contract.status || 'unknown')}</strong> · self_check: <strong style="color:${contract.self_check_passed ? '#4ade80' : '#fca5a5'}">${contract.self_check_passed ? 'PASS' : 'FAIL'}</strong>${contract.round ? ` · round ${escapeCompAttr(contract.round)}/${escapeCompAttr(contract.max_rounds || '?')}` : ''}</div>
+    ${contract.summary ? `<div>summary: ${escapeCompAttr(contract.summary)}</div>` : ''}
+    <div>files_changed: ${files}</div>
+    ${blockers ? `<div style="color:#fca5a5;">blockers: ${blockers}</div>` : ''}
+  </div>`;
+}
+
+function renderSwarmState(state) {
+  if (!state) return;
+  const agents = Array.isArray(state.agents) ? state.agents : [];
+  const tasks = Array.isArray(state.tasks) ? state.tasks : [];
+  const conflicts = Array.isArray(state.conflicts) ? state.conflicts : [];
+  const board = state.board || { seq: 0, count: 0, messages: [] };
+  const messages = Array.isArray(board.messages) ? board.messages : [];
+
+  const coords = agents.filter((a) => (a.swarmRole || a.role) === 'coordinator').length;
+  const workers = agents.filter((a) => (a.swarmRole || 'worker') === 'worker').length;
+  const verifiers = agents.filter((a) => (a.swarmRole || a.role) === 'verifier').length;
+  const activeTasks = tasks.filter((t) => !['verified', 'done'].includes(t.status)).length;
+
+  if (swarmSummaryPill) {
+    swarmSummaryPill.textContent = `${coords} Coord · ${workers} Workers · ${verifiers} Verifiers · ${tasks.length} Tasks`;
+  }
+  if (swarmLoopBadge) {
+    swarmLoopBadge.textContent = state.loop?.running ? 'running' : 'idle';
+    swarmLoopBadge.style.color = state.loop?.running ? '#4ade80' : '#71717a';
+  }
+  if (swarmDot) {
+    swarmDot.classList.toggle('live', activeTasks > 0 || Boolean(state.loop?.running));
+    swarmDot.classList.toggle('warn', conflicts.length > 0);
+  }
+  if (swarmBadgeText) {
+    swarmBadgeText.textContent = tasks.length > 0 ? `Swarm (${activeTasks}/${tasks.length})` : 'Swarm';
+  }
+
+  if (swarmConflictBar) {
+    if (conflicts.length > 0) {
+      const desc = conflicts
+        .map((c) => `${escapeCompAttr(c.file || c.path || JSON.stringify(c))}${Array.isArray(c.tasks) ? ` (${c.tasks.join(', ')})` : ''}`)
+        .join(' · ');
+      swarmConflictBar.innerHTML = `&#9888; Xung đột quyền sở hữu file: ${desc}`;
+      swarmConflictBar.classList.add('show');
+    } else {
+      swarmConflictBar.classList.remove('show');
+      swarmConflictBar.textContent = '';
+    }
+  }
+
+  if (swarmAgentsGrid) {
+    if (!agents.length) {
+      swarmAgentsGrid.innerHTML = '<div style="font-size:11px; color:#71717a; grid-column:1/-1;">Chưa có tab/agent Swarm nào đang kết nối.</div>';
+    } else {
+      swarmAgentsGrid.innerHTML = agents
+        .map((a) => {
+          const sRole = String(a.swarmRole || 'worker').toLowerCase();
+          const roleClass = ['coordinator', 'worker', 'verifier'].includes(sRole) ? sRole : 'worker';
+          const status = String(a.status || 'idle');
+          const name = escapeCompAttr(a.name || a.id || a.tabId || 'Agent');
+          return `<div class="swarm-agent-card">
+            <div class="swarm-agent-top">
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${name}</span>
+              <span class="swarm-status-pill ${escapeCompAttr(status)}">${escapeCompAttr(status)}</span>
+            </div>
+            <div class="swarm-agent-meta">
+              <span class="swarm-role-tag ${roleClass}">${escapeCompAttr(sRole)}</span>
+              ${a.role && a.role !== sRole ? `<span>${escapeCompAttr(a.role)}</span>` : ''}
+            </div>
+          </div>`;
+        })
+        .join('');
+    }
+  }
+
+  if (swarmTasksCount) swarmTasksCount.textContent = String(tasks.length);
+  if (swarmTasksList) {
+    if (!tasks.length) {
+      swarmTasksList.innerHTML = '<div style="font-size:11.5px; color:#71717a; padding:6px 2px;">Chưa có task nào. Giao task ở form phía trên để bắt đầu vòng lặp Goal-gated.</div>';
+    } else {
+      swarmTasksList.innerHTML = tasks
+        .slice()
+        .reverse()
+        .map((t) => {
+          const hasConflict = Array.isArray(t.conflicts) && t.conflicts.length > 0;
+          const owned = Array.isArray(t.ownedFiles) ? t.ownedFiles : [];
+          const canVerify = ['awaiting_verify', 'verifying', 'in_progress', 'retrying'].includes(t.status);
+          const canRetry = ['blocked', 'awaiting_verify', 'retrying'].includes(t.status);
+          const safeId = escapeCompAttr(t.id);
+          return `<div class="swarm-task-card${hasConflict ? ' has-conflict' : ''}">
+            <div class="swarm-task-head">
+              <div class="swarm-task-title">${escapeCompAttr(t.title || t.id)}</div>
+              <div style="display:flex; align-items:center; gap:5px;">
+                <span class="swarm-round-badge">${escapeCompAttr(t.round ?? 0)}/${escapeCompAttr(t.maxRounds ?? 3)}</span>
+                <span class="swarm-status-pill ${escapeCompAttr(t.status)}">${escapeCompAttr(t.status)}</span>
+              </div>
+            </div>
+            <div style="font-size:11px; color:#a1a1aa; display:flex; gap:8px; flex-wrap:wrap;">
+              <span>id: <strong style="color:#d4d4d8;">${safeId}</strong></span>
+              ${t.assignee ? `<span>assignee: <strong style="color:#d4d4d8;">${escapeCompAttr(t.assignee)}</strong></span>` : ''}
+              <span class="swarm-role-tag ${escapeCompAttr(t.swarmRole || 'worker')}">${escapeCompAttr(t.swarmRole || 'worker')}</span>
+            </div>
+            ${(t.goal || t.dod) ? `<div style="font-size:11px; color:#e4e4e7;">Goal/DoD: ${escapeCompAttr(t.goal || t.dod)}</div>` : ''}
+            ${owned.length ? `<div style="display:flex; flex-wrap:wrap; gap:4px;">${owned.map((f) => `<span class="swarm-file-chip">${escapeCompAttr(f)}</span>`).join('')}</div>` : ''}
+            ${hasConflict ? `<div style="font-size:10.5px; color:#fcd34d;">&#9888; Xung đột: ${t.conflicts.map((c) => escapeCompAttr(typeof c === 'string' ? c : (c.file || JSON.stringify(c)))).join(', ')}</div>` : ''}
+            ${t.verifyFeedback ? `<div style="font-size:10.5px; color:#fca5a5;">Verify feedback: ${escapeCompAttr(t.verifyFeedback)}</div>` : ''}
+            ${renderSwarmContract(t.lastContract)}
+            <div class="swarm-task-actions">
+              ${canVerify ? `<button type="button" class="swarm-btn pass" data-swarm-verify="pass" data-task-id="${safeId}">Pass Verify</button>` : ''}
+              ${canVerify ? `<button type="button" class="swarm-btn danger" data-swarm-verify="fail" data-task-id="${safeId}">Fail Verify</button>` : ''}
+              ${canRetry ? `<button type="button" class="swarm-btn" data-swarm-retry="${safeId}">Retry</button>` : ''}
+            </div>
+          </div>`;
+        })
+        .join('');
+    }
+  }
+
+  if (swarmBoardSeqBadge) swarmBoardSeqBadge.textContent = `seq #${board.seq || 0}`;
+  if (swarmBoardList) {
+    if (!messages.length) {
+      swarmBoardList.innerHTML = '<div style="font-size:11.5px; color:#71717a; padding:6px 2px;">Message Board trống.</div>';
+    } else {
+      swarmBoardList.innerHTML = messages
+        .slice()
+        .reverse()
+        .map((m) => `<div class="swarm-board-item">
+          <div class="swarm-board-head">
+            <span><strong style="color:#e4e4e7;">#${escapeCompAttr(m.seq)}</strong> ${escapeCompAttr(m.from || '?')} &rarr; ${escapeCompAttr(m.to || 'all')}${m.taskId ? ` · ${escapeCompAttr(m.taskId)}` : ''}</span>
+            ${m.status ? `<span class="swarm-status-pill ${escapeCompAttr(m.status)}">${escapeCompAttr(m.status)}</span>` : ''}
+          </div>
+          ${m.text ? `<div style="color:#d4d4d8; white-space:pre-wrap; word-break:break-word;">${escapeCompAttr(m.text)}</div>` : ''}
+          ${renderSwarmContract(m.contract)}
+        </div>`)
+        .join('');
+    }
+  }
+}
+
+async function refreshSwarmState(silent = false) {
+  try {
+    const st = await swarmClient.getState();
+    if (st && st.ok !== false) {
+      renderSwarmState(st);
+    } else if (!silent) {
+      setSwarmFeedback(st?.error || 'Không lấy được trạng thái Swarm', true);
+    }
+  } catch (err) {
+    if (!silent) {
+      setSwarmFeedback('Swarm bridge chưa sẵn sàng (:11438)', true);
+    }
+  }
+}
+
+async function toggleSwarmModal() {
+  if (!swarmModal) return;
+  const willOpen = !swarmModal.classList.contains('open');
+  if (willOpen) {
+    if (ytMcpModal?.classList.contains('open')) ytMcpModal.classList.remove('open');
+    if (extMenuOpen) setExtMenuOpen(false);
+    if (addonsOpen) closeAddonsPanel();
+    swarmModal.classList.add('open');
+    swarmBadge?.classList.add('active');
+    await window.revBrowser.setTabsHidden(true);
+    await refreshSwarmState(false);
+    if (swarmPollTimer) clearInterval(swarmPollTimer);
+    swarmPollTimer = setInterval(() => refreshSwarmState(true), 2500);
+  } else {
+    await closeSwarmModal();
+  }
+}
+
+async function closeSwarmModal() {
+  if (!swarmModal) return;
+  swarmModal.classList.remove('open');
+  swarmBadge?.classList.remove('active');
+  if (swarmPollTimer) {
+    clearInterval(swarmPollTimer);
+    swarmPollTimer = null;
+  }
+  if (currentAppMode !== 'launcher') {
+    await window.revBrowser.setTabsHidden(false);
+  }
+}
+
+swarmBadge?.addEventListener('click', () => toggleSwarmModal());
+swarmCloseBtn?.addEventListener('click', () => closeSwarmModal());
+swarmModal?.addEventListener('click', (e) => {
+  if (e.target === swarmModal) closeSwarmModal();
+});
+swarmRefreshBtn?.addEventListener('click', () => refreshSwarmState(false));
+swarmResetBtn?.addEventListener('click', async () => {
+  if (!window.confirm('Reset toàn bộ tasks và Shared Message Board trong Swarm?')) return;
+  try {
+    const out = await swarmClient.reset({ closeTabs: false });
+    if (out?.ok === false) throw new Error(out.error || 'Lỗi reset Swarm');
+    setSwarmFeedback('Đã reset Swarm!');
+    await refreshSwarmState(true);
+  } catch (err) {
+    setSwarmFeedback(err.message, true);
+  }
+});
+
+swarmTaskForm?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const ownedFiles = String(swarmTaskFiles?.value || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const payload = {
+    title: swarmTaskTitle.value.trim(),
+    goal: swarmTaskGoal.value.trim(),
+    dod: swarmTaskGoal.value.trim(),
+    task: swarmTaskDetail.value.trim() || swarmTaskGoal.value.trim(),
+    assignee: swarmTaskAssignee.value.trim(),
+    role: swarmTaskRole.value,
+    ownedFiles,
+    maxRounds: Math.min(5, Math.max(1, Number(swarmTaskMaxRounds.value) || 3)),
+    requireVerifier: Boolean(swarmTaskRequireVerifier.checked),
+  };
+  if (!payload.title || !payload.goal) return;
+  swarmAssignBtn.disabled = true;
+  try {
+    const out = await swarmClient.createTask(payload);
+    if (out?.ok === false) throw new Error(out.error || 'Không thể giao task');
+    swarmTaskTitle.value = '';
+    swarmTaskGoal.value = '';
+    swarmTaskDetail.value = '';
+    swarmTaskFiles.value = '';
+    if (Array.isArray(out.conflicts) && out.conflicts.length > 0) {
+      setSwarmFeedback(`Đã giao (có ${out.conflicts.length} cảnh báo xung đột file!)`, true);
+    } else {
+      setSwarmFeedback(`Đã giao task ${out.task?.id || ''}!`);
+    }
+    await refreshSwarmState(true);
+  } catch (err) {
+    setSwarmFeedback(err.message, true);
+  } finally {
+    swarmAssignBtn.disabled = false;
+  }
+});
+
+swarmTasksList?.addEventListener('click', async (e) => {
+  const verifyBtn = e.target.closest('[data-swarm-verify]');
+  if (verifyBtn) {
+    const taskId = verifyBtn.getAttribute('data-task-id');
+    const passed = verifyBtn.getAttribute('data-swarm-verify') === 'pass';
+    let feedback = '';
+    if (!passed) {
+      const input = window.prompt('Lý do Fail Verify (sẽ gửi lại Worker để sửa):', '');
+      if (input === null) return;
+      feedback = input.trim();
+    }
+    verifyBtn.disabled = true;
+    try {
+      const out = await swarmClient.verifyTask({ taskId, passed, feedback, verifier: 'coordinator-ui' });
+      if (out?.ok === false) throw new Error(out.error || 'Lỗi verify task');
+      setSwarmFeedback(`${taskId} -> ${out.action || (passed ? 'verified' : 'retrying')}`);
+      await refreshSwarmState(true);
+    } catch (err) {
+      setSwarmFeedback(err.message, true);
+      verifyBtn.disabled = false;
+    }
+    return;
+  }
+  const retryBtn = e.target.closest('[data-swarm-retry]');
+  if (retryBtn) {
+    const taskId = retryBtn.getAttribute('data-swarm-retry');
+    const input = window.prompt('Ghi chú retry (tùy chọn):', '');
+    if (input === null) return;
+    retryBtn.disabled = true;
+    try {
+      const out = await swarmClient.retryTask({ taskId, feedback: input.trim() });
+      if (out?.ok === false) throw new Error(out.error || 'Lỗi retry task');
+      setSwarmFeedback(`${taskId} -> ${out.action || 'retrying'}`);
+      await refreshSwarmState(true);
+    } catch (err) {
+      setSwarmFeedback(err.message, true);
+      retryBtn.disabled = false;
+    }
+  }
+});
+
+swarmBoardForm?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const text = swarmBoardText.value.trim();
+  if (!text) return;
+  try {
+    const out = await swarmClient.postBoard({
+      from: swarmBoardFrom.value.trim() || 'coordinator',
+      to: swarmBoardTo.value.trim() || 'all',
+      type: 'note',
+      text,
+    });
+    if (out?.ok === false) throw new Error(out.error || 'Lỗi gửi message');
+    swarmBoardText.value = '';
+    await refreshSwarmState(true);
+  } catch (err) {
+    setSwarmFeedback(err.message, true);
+  }
+});
+
+setTimeout(() => refreshSwarmState(true), 2200);

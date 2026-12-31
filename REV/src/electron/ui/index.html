@@ -129,27 +129,32 @@
       gap: 6px;
       height: 28px;
       padding: 0 10px;
-      border-radius: 999px;
-      font-size: 11px;
+      border-radius: 6px;
+      font-size: 11.5px;
       font-weight: 600;
       white-space: nowrap;
+      transition: background 0.12s, color 0.12s, border-color 0.12s;
     }
     .mcp-badge {
-      background: #13221a;
-      border: 1px solid #22543d;
-      color: #68d391;
+      background: #111113;
+      border: 1px solid #27272a;
+      color: #d4d4d8;
       cursor: pointer;
     }
     .mcp-badge:hover {
-      background: #183024;
-      border-color: #38a169;
+      background: #18181b;
+      border-color: #3f3f46;
+      color: #fafafa;
     }
     .mcp-dot {
-      width: 7px;
-      height: 7px;
+      width: 6px;
+      height: 6px;
       border-radius: 50%;
-      background: #48bb78;
+      background: #71717a;
+      flex-shrink: 0;
     }
+    .mcp-dot.live { background: #22c55e; }
+    .mcp-dot.offline { background: #f87171; }
 
     .omni-badge {
       cursor: pointer;
@@ -1047,6 +1052,360 @@
       background: rgba(16, 185, 129, 0.14);
       color: #4ade80;
       border-color: rgba(16, 185, 129, 0.3);
+      padding-right: 3px;
+      gap: 6px;
+    }
+    .yt-comp-remove-btn {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.04);
+      color: #a1a1aa;
+      font-size: 9.5px;
+      font-weight: 600;
+      line-height: 1;
+      padding: 2px 5px;
+      border-radius: 4px;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .yt-comp-remove-btn:hover:not(:disabled) {
+      background: rgba(239, 68, 68, 0.18);
+      border-color: rgba(239, 68, 68, 0.45);
+      color: #fca5a5;
+    }
+    .yt-comp-remove-btn:disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
+    .yt-ngrok-hint {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 9px;
+      border-radius: 6px;
+      background: rgba(245, 158, 11, 0.08);
+      border: 1px solid rgba(245, 158, 11, 0.25);
+      color: #fcd34d;
+      font-size: 11px;
+    }
+    .yt-ngrok-hint.show { display: flex; }
+
+    /* Swarm Manager Modal (dark monochrome matching Muse / Auto YouTube Studio) */
+    .swarm-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 6px;
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      background: #111113;
+      border: 1px solid #27272a;
+      color: #d4d4d8;
+      cursor: pointer;
+      transition: background 0.12s, color 0.12s, border-color 0.12s;
+    }
+    .swarm-badge:hover {
+      background: #18181b;
+      border-color: #3f3f46;
+      color: #fafafa;
+    }
+    .swarm-badge.active {
+      background: #18181b;
+      border-color: #52525b;
+      color: #fafafa;
+    }
+    .swarm-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #71717a;
+      flex-shrink: 0;
+    }
+    .swarm-dot.live { background: #22c55e; }
+    .swarm-dot.warn { background: #fbbf24; }
+    .swarm-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 9550;
+      background: rgba(0, 0, 0, 0.62);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .swarm-modal-backdrop.open { display: flex; }
+    .swarm-modal {
+      width: min(1040px, 95vw);
+      height: min(86vh, 760px);
+      background: #09090b;
+      border: 1px solid #27272a;
+      border-radius: 12px;
+      color: #fafafa;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
+    }
+    .swarm-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 16px;
+      background: #0c0c0e;
+      border-bottom: 1px solid #27272a;
+    }
+    .swarm-header-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .swarm-summary-pill {
+      font-size: 11px;
+      font-weight: 600;
+      color: #a1a1aa;
+      background: #111113;
+      border: 1px solid #27272a;
+      border-radius: 999px;
+      padding: 3px 9px;
+      white-space: nowrap;
+    }
+    .swarm-conflict-bar {
+      display: none;
+      padding: 8px 16px;
+      font-size: 11.5px;
+      background: rgba(245, 158, 11, 0.1);
+      border-bottom: 1px solid rgba(245, 158, 11, 0.3);
+      color: #fcd34d;
+    }
+    .swarm-conflict-bar.show { display: block; }
+    .swarm-body {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 1.25fr 0.95fr;
+      overflow: hidden;
+    }
+    .swarm-col {
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px 14px;
+      overflow-y: auto;
+    }
+    .swarm-col-left { border-right: 1px solid #27272a; }
+    .swarm-section-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #a1a1aa;
+    }
+    .swarm-card {
+      background: #111113;
+      border: 1px solid #27272a;
+      border-radius: 8px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .swarm-agents-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+      gap: 7px;
+    }
+    .swarm-agent-card {
+      background: #111113;
+      border: 1px solid #27272a;
+      border-radius: 8px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .swarm-agent-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: #fafafa;
+    }
+    .swarm-agent-meta {
+      font-size: 10.5px;
+      color: #a1a1aa;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .swarm-role-tag {
+      font-size: 9.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      padding: 1px 6px;
+      border-radius: 4px;
+      border: 1px solid #27272a;
+      background: #18181b;
+      color: #d4d4d8;
+    }
+    .swarm-role-tag.coordinator { border-color: rgba(168, 85, 247, 0.45); color: #d8b4fe; background: rgba(168, 85, 247, 0.12); }
+    .swarm-role-tag.worker { border-color: rgba(59, 130, 246, 0.45); color: #93c5fd; background: rgba(59, 130, 246, 0.12); }
+    .swarm-role-tag.verifier { border-color: rgba(16, 185, 129, 0.45); color: #6ee7b7; background: rgba(16, 185, 129, 0.12); }
+    .swarm-status-pill {
+      font-size: 9.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      padding: 1px 6px;
+      border-radius: 999px;
+      border: 1px solid #27272a;
+      background: #18181b;
+      color: #a1a1aa;
+      white-space: nowrap;
+    }
+    .swarm-status-pill.pending { color: #a1a1aa; }
+    .swarm-status-pill.in_progress, .swarm-status-pill.verifying { color: #93c5fd; border-color: rgba(59, 130, 246, 0.4); background: rgba(59, 130, 246, 0.12); }
+    .swarm-status-pill.retrying, .swarm-status-pill.self_check, .swarm-status-pill.awaiting_verify { color: #fcd34d; border-color: rgba(245, 158, 11, 0.4); background: rgba(245, 158, 11, 0.12); }
+    .swarm-status-pill.verified, .swarm-status-pill.done { color: #4ade80; border-color: rgba(16, 185, 129, 0.4); background: rgba(16, 185, 129, 0.12); }
+    .swarm-status-pill.blocked, .swarm-status-pill.failed { color: #fca5a5; border-color: rgba(239, 68, 68, 0.45); background: rgba(239, 68, 68, 0.14); }
+    .swarm-form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 7px;
+    }
+    .swarm-input, .swarm-select, .swarm-textarea {
+      width: 100%;
+      background: #09090b;
+      border: 1px solid #27272a;
+      border-radius: 6px;
+      padding: 6px 8px;
+      color: #fafafa;
+      font-size: 11.5px;
+      outline: none;
+      font-family: inherit;
+    }
+    .swarm-input:focus, .swarm-select:focus, .swarm-textarea:focus { border-color: #71717a; }
+    .swarm-textarea { resize: vertical; min-height: 46px; }
+    .swarm-task-card {
+      background: #111113;
+      border: 1px solid #27272a;
+      border-radius: 8px;
+      padding: 10px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .swarm-task-card.has-conflict { border-color: rgba(245, 158, 11, 0.5); }
+    .swarm-task-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .swarm-task-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: #fafafa;
+      word-break: break-word;
+    }
+    .swarm-round-badge {
+      font-size: 10px;
+      font-weight: 700;
+      color: #d4d4d8;
+      background: #18181b;
+      border: 1px solid #27272a;
+      border-radius: 4px;
+      padding: 1px 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      white-space: nowrap;
+    }
+    .swarm-file-chip {
+      font-size: 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: #d4d4d8;
+      background: #18181b;
+      border: 1px solid #27272a;
+      border-radius: 4px;
+      padding: 1px 5px;
+      word-break: break-all;
+    }
+    .swarm-task-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .swarm-btn {
+      height: 26px;
+      padding: 0 9px;
+      border-radius: 6px;
+      border: 1px solid #27272a;
+      background: #18181b;
+      color: #e4e4e7;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.12s ease;
+    }
+    .swarm-btn:hover:not(:disabled) { background: #27272a; color: #fafafa; border-color: #3f3f46; }
+    .swarm-btn:disabled { opacity: 0.45; cursor: default; }
+    .swarm-btn.primary { background: #fafafa; color: #09090b; border-color: #fafafa; }
+    .swarm-btn.primary:hover:not(:disabled) { background: #e4e4e7; }
+    .swarm-btn.pass { color: #4ade80; border-color: rgba(16, 185, 129, 0.35); background: rgba(16, 185, 129, 0.1); }
+    .swarm-btn.pass:hover:not(:disabled) { background: rgba(16, 185, 129, 0.22); }
+    .swarm-btn.danger { color: #fca5a5; border-color: rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.1); }
+    .swarm-btn.danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.22); }
+    .swarm-board-list {
+      flex: 1;
+      min-height: 160px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding-right: 2px;
+    }
+    .swarm-board-item {
+      background: #111113;
+      border: 1px solid #27272a;
+      border-radius: 7px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 11.5px;
+    }
+    .swarm-board-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 10.5px;
+      color: #a1a1aa;
+    }
+    .swarm-contract-box {
+      background: #09090b;
+      border: 1px solid #27272a;
+      border-radius: 5px;
+      padding: 6px 8px;
+      font-size: 10.5px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: #d4d4d8;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      word-break: break-word;
     }
     .yt-comp-pill.clickable {
       cursor: pointer;
@@ -1197,6 +1556,10 @@
         <button class="yt-mode-btn" style="height:28px; padding:0 9px; font-size:11px;" id="ytCopyMcpUrlBtn">Copy</button>
         <button class="yt-mode-btn active" style="height:28px; padding:0 9px; font-size:11px;" id="ytCopyMcpJsonBtn">JSON</button>
       </div>
+      <div class="yt-ngrok-hint" id="ytNgrokMissingHint">
+        <span>Chưa cài đặt <strong>ngrok Tunnel</strong></span>
+        <button type="button" class="yt-comp-pill clickable" id="ytQuickInstallNgrokBtn">&#8595; Cài ngrok</button>
+      </div>
 
       <div style="height:1px; background:#27272a;"></div>
 
@@ -1245,6 +1608,84 @@
     </div>
   </div>
 
+  <!-- Swarm Manager Modal (Coordinator / Worker / Verifier) -->
+  <div class="swarm-modal-backdrop" id="swarmModal">
+    <div class="swarm-modal">
+      <div class="swarm-header">
+        <div class="swarm-header-left">
+          <strong style="font-size:13.5px;">Swarm Manager</strong>
+          <span class="swarm-summary-pill" id="swarmSummaryPill">0 Workers · 0 Verifiers · 0 Tasks</span>
+          <span id="swarmFeedback" style="font-size:11px; color:#4ade80;"></span>
+        </div>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <button class="swarm-btn" id="swarmRefreshBtn" title="Tải lại trạng thái Swarm">&#8635; Làm mới</button>
+          <button class="swarm-btn danger" id="swarmResetBtn" title="Xóa tasks &amp; message board">Reset</button>
+          <button class="swarm-btn" id="swarmCloseBtn" title="Đóng">&#215;</button>
+        </div>
+      </div>
+
+      <div class="swarm-conflict-bar" id="swarmConflictBar"></div>
+
+      <div class="swarm-body">
+        <div class="swarm-col swarm-col-left">
+          <div class="swarm-section-title">
+            <span>Coordinator · Workers · Verifier</span>
+            <span id="swarmLoopBadge" style="font-weight:600; color:#71717a;">idle</span>
+          </div>
+          <div class="swarm-agents-grid" id="swarmAgentsGrid"></div>
+
+          <div class="swarm-section-title" style="margin-top:4px;">
+            <span>Giao Task mới (Goal-gated)</span>
+          </div>
+          <form class="swarm-card" id="swarmTaskForm">
+            <div class="swarm-form-grid">
+              <input class="swarm-input" id="swarmTaskTitle" type="text" placeholder="Tiêu đề task..." required />
+              <input class="swarm-input" id="swarmTaskAssignee" type="text" placeholder="Assignee (tên tab/agent)..." />
+            </div>
+            <input class="swarm-input" id="swarmTaskGoal" type="text" placeholder="Goal / Definition of Done (bắt buộc để tự kiểm tra)..." required />
+            <textarea class="swarm-textarea" id="swarmTaskDetail" placeholder="Mô tả chi tiết công việc cho Worker..."></textarea>
+            <input class="swarm-input" id="swarmTaskFiles" type="text" placeholder="ownedFiles (phân cách bằng dấu phẩy, vd: src/a.js, src/b.js)" />
+            <div class="swarm-form-grid" style="grid-template-columns: 1fr 0.7fr auto auto; align-items:center;">
+              <select class="swarm-select" id="swarmTaskRole">
+                <option value="worker">worker</option>
+                <option value="verifier">verifier</option>
+                <option value="coordinator">coordinator</option>
+              </select>
+              <input class="swarm-input" id="swarmTaskMaxRounds" type="number" min="1" max="5" value="3" title="maxRounds (1..5)" />
+              <label style="display:inline-flex; align-items:center; gap:5px; font-size:11px; color:#d4d4d8; white-space:nowrap; cursor:pointer;">
+                <input type="checkbox" id="swarmTaskRequireVerifier" checked /> Verifier
+              </label>
+              <button type="submit" class="swarm-btn primary" id="swarmAssignBtn">Giao Task</button>
+            </div>
+          </form>
+
+          <div class="swarm-section-title" style="margin-top:4px;">
+            <span>Tasks (<span id="swarmTasksCount">0</span>)</span>
+          </div>
+          <div id="swarmTasksList" style="display:flex; flex-direction:column; gap:8px;"></div>
+        </div>
+
+        <div class="swarm-col">
+          <div class="swarm-section-title">
+            <span>Shared Message Board</span>
+            <span id="swarmBoardSeqBadge" style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;">seq #0</span>
+          </div>
+          <div class="swarm-board-list" id="swarmBoardList"></div>
+          <form class="swarm-card" id="swarmBoardForm" style="gap:6px;">
+            <div class="swarm-form-grid">
+              <input class="swarm-input" id="swarmBoardFrom" type="text" value="coordinator" placeholder="Từ..." />
+              <input class="swarm-input" id="swarmBoardTo" type="text" value="all" placeholder="Đến..." />
+            </div>
+            <div style="display:flex; gap:6px;">
+              <input class="swarm-input" id="swarmBoardText" type="text" placeholder="Đăng thông điệp lên Message Board..." />
+              <button type="submit" class="swarm-btn primary">Gửi</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="chrome-top">
     <div class="tab-bar" id="tabBar"></div>
     <div class="nav-bar">
@@ -1263,17 +1704,21 @@
         </svg>
       </button>
       <button class="nav-btn" id="btnDevTools" title="Toggle DevTools">DevTools</button>
-      <button class="nav-btn" id="ytBadge" title="Chuyển sang giao diện Auto YouTube Studio">
-        <span class="yt-dot" id="ytDot" style="display:none;"></span>
-        <span id="ytBadgeText">Auto YouTube &rarr;</span>
-      </button>
-      <button class="omni-badge" id="omniBadge" title="Mở Sidebar tích hợp (Apps, AI Copilot, OmniRoute, MCP)">
+      <button class="omni-badge" id="omniBadge" title="Mở Sidebar tích hợp (Apps, AI Copilot, OmniRoute)">
         <span class="omni-dot" id="omniDot"></span>
         <span id="omniBadgeText">Sidebar Apps</span>
       </button>
-      <button class="mcp-badge" id="mcpBadge" title="Embedded MCP Server trong REV Browser (bấm để xem chi tiết)">
-        <span class="mcp-dot"></span>
-        <span id="mcpText">MCP Ready</span>
+      <button class="omni-badge" id="armorBadge" title="Mở bảng điều khiển Armor / Divert / TRAE / API Providers">
+        <span class="omni-dot" id="armorTopDot"></span>
+        <span id="armorBadgeText">Armor</span>
+      </button>
+      <button class="swarm-badge" id="swarmBadge" title="Mở Swarm Manager (Coordinator · Worker · Verifier)">
+        <span class="swarm-dot" id="swarmDot"></span>
+        <span id="swarmBadgeText">Swarm</span>
+      </button>
+      <button class="mcp-badge" id="mcpBadge" title="Cấu hình MCP, Ngrok &amp; Tải Components">
+        <span class="mcp-dot" id="mcpDot"></span>
+        <span id="mcpText">MCP</span>
       </button>
     </div>
   </div>
@@ -1319,7 +1764,7 @@
       <button class="omni-tab" data-omni-tab="apps">Apps</button>
       <button class="omni-tab" data-omni-tab="router">Router</button>
       <button class="omni-tab" data-omni-tab="models">Models</button>
-      <button class="omni-tab" data-omni-tab="mcp">MCP</button>
+      <button class="omni-tab" data-omni-tab="armor">Armor</button>
       <button class="omni-tab" data-omni-tab="settings">Cài đặt</button>
     </div>
 
@@ -1578,35 +2023,120 @@
         <div id="modelsListBox" style="display:flex; flex-direction:column; gap:6px;"></div>
       </div>
 
-      <!-- Tab 4: Embedded MCP Server -->
-      <div class="omni-pane" id="omniPaneMcp">
+      <!-- Tab 4: Settings -->
+      <!-- Tab: Agarmor / Divert -->
+      <div class="omni-pane" id="omniPaneArmor">
         <div class="omni-card">
           <div class="omni-row">
-            <span class="omni-label">Trạng thái</span>
-            <span class="omni-val" id="mcpStatusVal" style="color:#68d391;">running</span>
+            <span class="omni-label">Divert Proxy (50100)</span>
+            <span class="omni-val" id="armorDivertStatusVal">stopped</span>
           </div>
           <div class="omni-row">
-            <span class="omni-label">MCP HTTP Endpoint</span>
-            <span class="omni-val" id="mcpEndpointVal">http://127.0.0.1:9334/mcp</span>
-          </div>
-          <div class="omni-row">
-            <span class="omni-label">Tools / Requests</span>
-            <span class="omni-val" id="mcpStatsVal">0 tools / 0 reqs</span>
+            <span class="omni-label">Telemetry HUD (50101)</span>
+            <span class="omni-val" id="armorHudStatusVal">stopped</span>
           </div>
           <div class="omni-btn-group">
-            <button class="mini-btn primary" id="mcpCopyUrlBtn">Copy URL</button>
-            <button class="mini-btn" id="mcpCopyJsonBtn">Copy Config JSON</button>
-            <span id="mcpCopyFeedback" style="font-size:11px; color:#68d391; align-self:center;"></span>
+            <button class="mini-btn success" id="armorDivertStartBtn">Start Divert</button>
+            <button class="mini-btn danger" id="armorDivertStopBtn">Stop Divert</button>
+            <button class="mini-btn primary" id="armorHudOpenBtn">Mở HUD</button>
+            <button class="mini-btn" id="armorHudStopBtn">Stop HUD</button>
+          </div>
+          <label class="omni-row" style="justify-content:flex-start; cursor:pointer; font-size:11.5px; margin-top:4px;">
+            <input type="checkbox" id="armorAutoStartDivertCheck" />
+            <span>Tự động bật Divert Proxy (50100) khi mở REV 2</span>
+          </label>
+        </div>
+
+        <div class="omni-card">
+          <div class="omni-row">
+            <span class="omni-label" style="text-transform:uppercase;">1-Click Cài đặt Host IDE</span>
+            <select class="omni-select" id="armorHostTargetSelect" style="width:auto;">
+              <option value="antigravity">Antigravity</option>
+              <option value="trae">TRAE IDE</option>
+            </select>
+          </div>
+          <label class="omni-row" style="justify-content:flex-start; cursor:pointer; font-size:11.5px;">
+            <input type="checkbox" id="armorNativeOnlyCheck" />
+            <span>Chế độ --native (không sửa app.asar / exe)</span>
+          </label>
+          <div class="omni-btn-group">
+            <button class="mini-btn success" id="armorOneClickInstallBtn">1-Click Install</button>
+            <button class="mini-btn danger" id="armorOneClickUninstallBtn">1-Click Uninstall</button>
+            <button class="mini-btn" id="armorHostStatusBtn">Kiểm tra Host</button>
           </div>
         </div>
-        <div class="omni-row">
-          <span class="omni-label" style="text-transform:uppercase;">Embedded MCP Tools</span>
-          <span class="omni-val" id="mcpToolsCountBadge">0</span>
+
+        <div class="omni-card">
+          <div>
+            <div class="omni-label" style="margin-bottom:4px;">Frame Mode (Phân vùng ngữ cảnh)</div>
+            <select class="omni-select" id="armorFrameSelect">
+              <option value="auto">auto (Tự động phân miền)</option>
+              <option value="policy">policy (Mặc định Gemini 4)</option>
+              <option value="eng">eng (Kỹ thuật / Code)</option>
+              <option value="fiction">fiction (Sáng tác)</option>
+              <option value="neutral">neutral (Trung tính)</option>
+            </select>
+          </div>
+          <div>
+            <div class="omni-label" style="margin-bottom:4px;">Divert Mode</div>
+            <select class="omni-select" id="armorModeSelect">
+              <option value="inject">inject</option>
+              <option value="passthrough">passthrough</option>
+            </select>
+          </div>
+          <label class="omni-row" style="justify-content:flex-start; cursor:pointer; font-size:12px;">
+            <input type="checkbox" id="armorCustomApiCheck" />
+            <span>Bật Custom API / Hybrid Fallback</span>
+          </label>
+          <div style="display:flex; gap:6px;">
+            <select class="omni-select" id="armorCustomModeSelect" title="Chế độ Custom API">
+              <option value="hybrid">hybrid (Xen kẽ / Fallback)</option>
+              <option value="fallback">fallback (Chỉ cứu khi bị chặn)</option>
+              <option value="direct">direct (100% Custom API)</option>
+            </select>
+            <select class="omni-select" id="armorCustomRotateSelect" title="Chiến lược xoay vòng">
+              <option value="round-robin">round-robin</option>
+              <option value="failover">failover</option>
+            </select>
+          </div>
+          <div class="omni-row" style="justify-content:space-between;">
+            <span id="armorSaveFeedback" style="font-size:11px; color:#68d391;"></span>
+            <button class="mini-btn primary" id="armorSaveCfgBtn">Lưu cấu hình Armor</button>
+          </div>
         </div>
-        <div id="mcpToolsListBox" style="display:flex; flex-direction:column; gap:6px;"></div>
+
+        <div class="omni-card">
+          <div class="omni-row">
+            <span class="omni-label" style="text-transform:uppercase;">Bộ API Providers (Từ ôki)</span>
+            <div class="omni-btn-group">
+              <button class="mini-btn" id="armorTestProvidersBtn">Test API</button>
+              <button class="mini-btn primary" id="armorToggleAddProviderBtn">+ Thêm</button>
+            </div>
+          </div>
+          <div id="armorProvidersList" style="display:flex; flex-direction:column; gap:6px;"></div>
+          <div id="armorAddProviderForm" style="display:none; flex-direction:column; gap:6px; border-top:1px solid rgba(255,255,255,0.08); padding-top:8px;">
+            <input class="omni-input" id="armorNewProvName" type="text" placeholder="Tên Provider (vd: OpenAI-Proxy)" />
+            <select class="omni-select" id="armorNewProvProto">
+              <option value="openai">openai (OpenAI-compatible)</option>
+              <option value="gemini">gemini (Gemini v1beta)</option>
+            </select>
+            <input class="omni-input" id="armorNewProvUrl" type="text" placeholder="Base URL (vd: https://api.ai-box.vn/v1)" />
+            <input class="omni-input" id="armorNewProvKey" type="password" placeholder="API Key" />
+            <input class="omni-input" id="armorNewProvModel" type="text" placeholder="Model(s) cách nhau dấu phẩy" />
+            <button class="mini-btn success" id="armorAddProviderSaveBtn">Lưu Provider mới</button>
+          </div>
+        </div>
+
+        <div class="omni-btn-group">
+          <button class="mini-btn" id="armorCliStatusBtn">CLI Status</button>
+          <button class="mini-btn" id="armorCliVerifyBtn">CLI Verify</button>
+          <button class="mini-btn" id="armorCliDoctorBtn">Doctor</button>
+          <button class="mini-btn" id="armorCliReanchorBtn">Reanchor</button>
+          <button class="mini-btn" id="armorClearLogsBtn">Xóa log</button>
+        </div>
+        <div class="log-box" id="armorLogBox">Chưa có log Armor.</div>
       </div>
 
-      <!-- Tab 5: Settings -->
       <div class="omni-pane" id="omniPaneSettings">
         <div class="omni-card">
           <div>

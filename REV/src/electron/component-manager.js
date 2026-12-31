@@ -61,6 +61,14 @@ const COMPONENTS_CATALOG = [
     optional: true,
     uiRoute: '/muse',
   },
+  {
+    id: 'ngrok',
+    label: 'ngrok Tunnel',
+    dir: 'ngrok',
+    assetName: 'ngrok-v3-stable-windows-amd64.zip',
+    url: 'https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip',
+    optional: true,
+  },
 ];
 
 const installState = {
@@ -77,9 +85,32 @@ const installState = {
   error: null,
 };
 
+function resolveNgrokBin() {
+  const exeName = process.platform === 'win32' ? 'ngrok.exe' : 'ngrok';
+  const localApp = process.env.LOCALAPPDATA || '';
+  const candidates = [
+    path.join(workspace.paths.componentsDir, 'ngrok', exeName),
+    ...(process.platform === 'win32'
+      ? [
+          path.join(localApp, 'Microsoft', 'WinGet', 'Packages', 'Ngrok.Ngrok_Microsoft.Winget.Source_8wekyb3d8bbwe', 'ngrok.exe'),
+          path.join(localApp, 'Microsoft', 'WinGet', 'Links', 'ngrok.exe'),
+        ]
+      : []),
+    path.join(workspace.paths.root, 'REV', 'tools', exeName),
+  ];
+  for (const c of candidates) {
+    if (c && fs.existsSync(c)) return c;
+  }
+  return null;
+}
+
 function isComponentInstalled(dirName) {
   try {
     const target = path.join(workspace.paths.componentsDir, dirName);
+    if (dirName === 'ngrok') {
+      const exeName = process.platform === 'win32' ? 'ngrok.exe' : 'ngrok';
+      return fs.existsSync(path.join(target, exeName));
+    }
     if (fs.existsSync(target) && fs.readdirSync(target).length > 0) return true;
     if (dirName === 'cheat-engine') {
       const { findCeDir, createCeInstallContext } = require('../rev/ce-install');
@@ -360,6 +391,36 @@ async function syncMuseStudioIfNeeded({ force = false } = {}) {
   }
 }
 
+async function uninstallComponent(id) {
+  const targetId = String(id || '').trim();
+  const comp = COMPONENTS_CATALOG.find((c) => c.id === targetId);
+  if (!comp) {
+    return { ok: false, error: `Không tìm thấy component "${targetId}".` };
+  }
+  if (installState.active && installState.currentId === comp.id) {
+    return { ok: false, error: `Đang cài đặt ${comp.label}, vui lòng chờ hoàn tất trước khi gỡ.` };
+  }
+  // Safely stop running ngrok tunnel before deleting its binary
+  if (comp.id === 'ngrok' && process.platform === 'win32') {
+    await new Promise((resolve) => {
+      execFile('taskkill', ['/IM', 'ngrok.exe', '/F'], { windowsHide: true }, () => resolve());
+    });
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  const destDir = path.join(workspace.paths.componentsDir, comp.dir);
+  const existed = fs.existsSync(destDir);
+  if (existed) {
+    fs.rmSync(destDir, { recursive: true, force: true });
+  }
+  return {
+    ok: true,
+    id: comp.id,
+    label: comp.label,
+    removedDir: destDir,
+    existed,
+  };
+}
+
 const _autoSyncTimer = setTimeout(() => { syncMuseStudioIfNeeded().catch(() => {}); }, 1500);
 if (_autoSyncTimer.unref) _autoSyncTimer.unref();
 
@@ -368,6 +429,8 @@ module.exports = {
   COMPONENTS_CATALOG,
   getComponentsStatus,
   startInstallComponents,
+  uninstallComponent,
+  resolveNgrokBin,
   syncMuseStudioIfNeeded,
   setOnMuseUpdated,
 };
