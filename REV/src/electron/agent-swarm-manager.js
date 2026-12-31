@@ -681,7 +681,7 @@ function auditSoloHostResponse(text = '', goal = null) {
   if (!hasEv) {
     reasons.push('Chưa có bằng chứng thực thi/kiểm thử cụ thể (test, exit 0, HTTP 200, diff, kết quả file).');
   }
-  if (goal && goal.phase !== 'passed' && goal.grade?.verdict !== 'PASS') {
+  if (goal && goal.phase !== 'passed') {
     reasons.push(`Goal "${goal.id}" chưa được chấm PASS bằng MCP goal_grade.`);
   }
   return { ok: reasons.length === 0, reasons };
@@ -1148,16 +1148,6 @@ class AgentSwarmManager {
     const cleanFeedback = String(feedback || '').trim();
     const now = new Date().toISOString();
 
-    goal.grade = {
-      verdict: normVerdict,
-      score: score === null || score === undefined ? null : Number(score),
-      missingCriteria: cleanMissing,
-      feedback: cleanFeedback,
-      gradedAt: now,
-    };
-
-    let continuation = null;
-
     if (normVerdict === 'PASS') {
       const strictAudit = auditGoalPassEvidence({
         goal,
@@ -1178,6 +1168,19 @@ class AgentSwarmManager {
           `REJECTED (strict PASS gate): Không được chấm PASS khi chưa đạt chuẩn khắt khe:\n- ${strictAudit.reasons.join('\n- ')}\nHãy hoàn thiện nốt, chạy kiểm chứng thật rồi mới chấm PASS (hoặc BLOCKED kèm lỗi gốc).`
         );
       }
+    }
+
+    goal.grade = {
+      verdict: normVerdict,
+      score: score === null || score === undefined ? null : Number(score),
+      missingCriteria: cleanMissing,
+      feedback: cleanFeedback,
+      gradedAt: now,
+    };
+
+    let continuation = null;
+
+    if (normVerdict === 'PASS') {
       goal.phase = 'passed';
       goal.blockedReason = null;
       goal.revision += 1;
