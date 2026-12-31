@@ -1536,9 +1536,20 @@ function registerAgentIdeTools(server, options = {}) {
       goal_id: z.string().describe('Target goal ID'),
       expected_revision: z.number().int().min(0).describe('Expected current goal revision for CAS check'),
       verdict: z.enum(['PASS', 'REVISE', 'FAIL', 'BLOCKED']).describe('Master grading decision'),
-      score: z.number().min(0).max(100).nullable().optional().describe('Optional numeric score'),
+      score: z.number().min(0).max(100).nullable().optional().describe('Optional metadata only (NOT used to decide PASS — Solo mode uses a mandatory strict review turn + concrete evidence)'),
       missing_criteria: z.array(z.string()).optional().describe('Criteria not yet satisfied'),
-      feedback: z.string().optional().describe('Grading feedback or revision guidance'),
+      feedback: z.string().optional().describe('Grading feedback with concrete verification evidence (commands/outputs/HTTP 200/exit 0/file:line)'),
+      evidence: z.array(z.string()).optional().describe('Concrete verification evidence entries required to prove PASS'),
+      criteria_checks: z
+        .array(
+          z.object({
+            criterion: z.string(),
+            passed: z.boolean(),
+            evidence: z.string().optional(),
+          })
+        )
+        .optional()
+        .describe('Per-criterion verification checklist'),
       blocked_reason: z.string().nullable().optional().describe('Reason if blocked or failed'),
       auto_continue_task: z.string().optional().describe('Task to assign automatically on REVISE when roundsStarted < maxRounds'),
       new_chat: z.boolean().optional().describe('Start fresh chat when auto-continuing on REVISE'),
@@ -1552,6 +1563,8 @@ function registerAgentIdeTools(server, options = {}) {
       score,
       missing_criteria,
       feedback,
+      evidence,
+      criteria_checks,
       blocked_reason,
       auto_continue_task,
       new_chat,
@@ -1565,6 +1578,8 @@ function registerAgentIdeTools(server, options = {}) {
           score,
           missingCriteria: missing_criteria,
           feedback,
+          evidence,
+          criteriaChecks: criteria_checks,
           blockedReason: blocked_reason,
           autoContinueTask: auto_continue_task,
           newChat: new_chat,

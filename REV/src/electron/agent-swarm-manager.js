@@ -639,30 +639,60 @@ function safeLog(level, ...args) {
 }
 
 const SHORTCUT_RED_FLAG_RE =
-  /(\bTODO\b|\bFIXME\b|placeholder|chưa\s*test|chưa\s*kiểm\s*tra|chưa\s*chạy\s*test|tạm\s*thời|khung\s*cơ\s*bản|\bskeleton\b|tự\s*làm\s*tiếp|bạn\s*tự\s*(?:làm|thêm|chỉnh|cài)|ví\s*dụ\s*minh\s*họa|mô\s*phỏng|left\s+as\s+an\s+exercise|omitted\s+for\s+brevity|hết\s*lượt|hết\s*tool|tool\s*limit|max\s*tool|giới\s*hạn\s*tool)/i;
+  /(\bTODO\b|\bFIXME\b|placeholder|chưa\s*test|chưa\s*kiểm\s*tra|chưa\s*chạy\s*test|chưa\s*(?:verify|xác\s*minh|chốt\s*được|thử\s*được|hoàn\s*thành|xong|đủ)|cần\s*(?:kiểm\s*tra\s*thêm|bổ\s*sung|xác\s*minh\s*thêm|test\s*thêm)|còn\s*(?:thiếu|vướng|chưa)|tạm\s*(?:thời|đủ)|đủ\s*dữ\s*liệu\s*để\s*trả\s*lời|chỉ\s*mới|ngắt\s*kết\s*nối|bị\s*gián\s*đoạn|bị\s*lỗi\s*ở\s*bước|DEADLINE_EXCEEDED|502\s*Bad\s*Gateway|khung\s*cơ\s*bản|\bskeleton\b|tự\s*làm\s*tiếp|bạn\s*tự\s*(?:làm|thêm|chỉnh|cài)|ví\s*dụ\s*minh\s*họa|mô\s*phỏng|left\s+as\s+an\s+exercise|omitted\s+for\s+brevity|hết\s*lượt|hết\s*tool|tool\s*limit|max\s*tool|giới\s*hạn\s*tool)/i;
 const CONCRETE_EVIDENCE_RE =
-  /(\bPASS\b|\bOK\b|exit\s*(?:code\s*)?0|HTTP\s*200|bytes=|syntax\s*ok|node\s*--check|verified|đã\s*kiểm\s*tra|đã\s*test|đã\s*chạy|diff|\.\w{1,5}:\d+)/i;
+  /(\bPASS\b|\bOK\b|exit\s*(?:code\s*)?0|HTTP\s*200|status\s*[:=]\s*200|bytes=|syntax\s*ok|node\s*--check|verified|đã\s*chạy\s*(?:test|lệnh|kiểm\s*chứng)|diff|\.\w{1,5}:\d+)/i;
 
-function auditGoalPassEvidence({ goal, score = null, missingCriteria = [], feedback = '' } = {}) {
+function auditGoalPassEvidence({
+  goal,
+  missingCriteria = [],
+  feedback = '',
+  evidence = [],
+  criteriaChecks = [],
+  requireSoloReview = false,
+} = {}) {
   const reasons = [];
   const cleanMissing = Array.isArray(missingCriteria)
     ? missingCriteria.map((m) => String(m || '').trim()).filter(Boolean)
     : [];
   const cleanFeedback = String(feedback || '').trim();
-  const hasEvidenceList = Array.isArray(goal?.evidence) && goal.evidence.length > 0;
+  const providedEvidence = Array.isArray(evidence)
+    ? evidence.map((e) => (typeof e === 'string' ? e.trim() : JSON.stringify(e))).filter(Boolean)
+    : [];
+  const cleanChecks = Array.isArray(criteriaChecks) ? criteriaChecks.filter(Boolean) : [];
+  const hasGoalEvidence = Array.isArray(goal?.evidence) && goal.evidence.length > 0;
+  const hasAnyConcreteEvidence =
+    hasGoalEvidence ||
+    providedEvidence.some((e) => CONCRETE_EVIDENCE_RE.test(e) || e.length >= 15) ||
+    CONCRETE_EVIDENCE_RE.test(cleanFeedback);
 
+  if (requireSoloReview && !goal?._soloReviewPromptSent) {
+    reasons.push(
+      'Chế độ Solo KHÔNG được tự chốt PASS ngay trong lượt làm đầu tiên. Hãy kết thúc lượt với báo cáo hiện tại để hệ thống gửi lượt kiểm tra nghiêm ngặt theo tiêu chuẩn dự án; sau khi đối chiếu xong ở lượt đó mới được set goal complete.'
+    );
+  }
   if (cleanMissing.length > 0) {
     reasons.push(`Vẫn còn tiêu chí thiếu (${cleanMissing.length}): ${cleanMissing.join('; ')}`);
   }
-  if (score !== null && score !== undefined && Number.isFinite(Number(score)) && Number(score) < 85) {
-    reasons.push(`Điểm kiểm duyệt quá thấp (${score}/100, yêu cầu >= 85 mới được PASS).`);
+  const failedChecks = cleanChecks.filter((c) => !c.passed);
+  if (failedChecks.length > 0) {
+    reasons.push(
+      `Có ${failedChecks.length} tiêu chí chưa đạt: ${failedChecks.map((c) => String(c.criterion || 'unnamed')).join('; ')}`
+    );
   }
-  const flagMatch = cleanFeedback.match(SHORTCUT_RED_FLAG_RE);
+  const flagTarget = [cleanFeedback, ...providedEvidence].join('\n');
+  const flagMatch = flagTarget.match(SHORTCUT_RED_FLAG_RE);
   if (flagMatch) {
-    reasons.push(`Phát hiện dấu hiệu làm chống chế/chưa hoàn thiện: "${flagMatch[0]}".`);
+    reasons.push(`Phát hiện dấu hiệu làm chưa trọn vẹn/bị lỗi giữa chừng: "${flagMatch[0]}".`);
   }
-  if (!hasEvidenceList && !CONCRETE_EVIDENCE_RE.test(cleanFeedback) && cleanFeedback.length < 30) {
-    reasons.push('Thiếu bằng chứng kiểm chứng thực tế (ví dụ: output test, exit 0, HTTP 200, diff, file đã sửa).');
+  if (!hasAnyConcreteEvidence) {
+    reasons.push(
+      'Thiếu bằng chứng kiểm chứng thực tế (không chấp nhận mô tả suông — cần output test, exit 0, HTTP 200, diff, bytes=, hoặc file:dòng đã xác minh).'
+    );
+  }
+  const totalCriteria = Array.isArray(goal?.acceptanceCriteria) ? goal.acceptanceCriteria.length : 0;
+  if (totalCriteria > 0 && cleanChecks.length > 0 && cleanChecks.length < totalCriteria) {
+    reasons.push(`Mới kiểm chứng ${cleanChecks.length}/${totalCriteria} tiêu chí nghiệm thu.`);
   }
   return { ok: reasons.length === 0, reasons };
 }
@@ -690,21 +720,20 @@ function auditSoloHostResponse(text = '', goal = null) {
 function buildSoloHostStrictAuditPrompt(goal, reasons, round, maxRounds) {
   const criteria = Array.isArray(goal?.acceptanceCriteria) && goal.acceptanceCriteria.length
     ? goal.acceptanceCriteria.map((c, i) => `${i + 1}. ${c}`).join('\n')
-    : '- Hoàn thành trọn vẹn mục tiêu và có bằng chứng kiểm chứng thực tế.';
+    : '- Đáp ứng đầy đủ yêu cầu gốc và tiêu chuẩn chất lượng của dự án kèm bằng chứng thực tế.';
   const reasonLines = (reasons || []).map((r, i) => `- ${r}`).join('\n');
   return [
-    `[KIỂM DUYỆT NGHIÊM NGẶT — SOLO HOST Vòng ${round}/${maxRounds}] Goal ID: ${goal.id}`,
+    `[KIỂM TRA NGHIÊM NGẶT TIÊU CHUẨN DỰ ÁN — SOLO Lượt ${round}/${maxRounds}] Goal ID: ${goal.id}`,
     `Mục tiêu: ${goal.objective}`,
-    `Tiêu chí nghiệm thu:\n${criteria}`,
+    `Tiêu chí bắt buộc:\n${criteria}`,
     '',
-    `LÝ DO CHƯA ĐẠT:\n${reasonLines}`,
-    '',
-    'YÊU CẦU BẮT BUỘC:',
-    '1. KHÔNG ĐƯỢC làm chống chế, viết khung cơ bản, TODO/placeholder, hay kết thúc sớm khi hết lượt tool call trước.',
-    '2. Tiếp tục gọi @Rev Unified MCP để làm nốt toàn bộ phần còn thiếu và chạy kiểm chứng thật (syntax, test, HTTP, diff, output thực tế).',
-    `3. CHỈ khi hoàn thiện 100% và đủ bằng chứng thật mới gọi goal_grade({ goal_id: "${goal.id}", expected_revision: ${goal.revision}, verdict: "PASS", score: >=85, feedback: "<bằng chứng cụ thể>" }).`,
-    `4. Nếu bị chặn bởi lỗi kỹ thuật không thể tự vượt qua, gọi goal_grade({ goal_id: "${goal.id}", expected_revision: ${goal.revision}, verdict: "BLOCKED", blocked_reason: "<nguyên nhân gốc cụ thể>" }).`,
-  ].join('\n');
+    reasonLines ? `ĐIỂM CHƯA ĐẠT / CẦN RÀ SOÁT LẠI:\n${reasonLines}\n` : '',
+    'HÃY TỰ KIỂM TRA NGHIÊM NGẶT (KHÔNG TỰ CHẤM ĐIỂM):',
+    '1. Đối chiếu từng tiêu chí ở trên với kết quả thực tế (file đã sửa, lệnh đã chạy, output test, HTTP status, dữ liệu thật). Tuyệt đối KHÔNG chấp nhận làm tạm, bỏ sót bước, hoặc viện lý do lỗi/gián đoạn.',
+    '2. Nếu CÒN BẤT KỲ mục nào chưa xong, chưa test thật hoặc chưa đạt chuẩn: **tiếp tục gọi tool làm nốt ngay**, KHÔNG được đóng goal.',
+    `3. CHỈ KHI mọi tiêu chí đã hoàn tất 100% và đã verify bằng kết quả thật: mới gọi goal_grade({ goal_id: "${goal.id}", expected_revision: ${goal.revision}, verdict: "PASS", evidence: ["<bằng chứng cụ thể>"], criteria_checks: [{ criterion: "<tên tiêu chí>", passed: true, evidence: "<kết quả thật>" }], feedback: "<tóm tắt bằng chứng đã kiểm tra>" }) để set goal complete.`,
+    `4. Nếu gặp lỗi kỹ thuật không thể tự vượt qua: gọi goal_grade({ goal_id: "${goal.id}", expected_revision: ${goal.revision}, verdict: "BLOCKED", blocked_reason: "<nguyên nhân gốc cụ thể>" }).`,
+  ].filter(Boolean).join('\n');
 }
 
 class AgentSwarmManager {
@@ -1129,6 +1158,8 @@ class AgentSwarmManager {
     score = null,
     missingCriteria = [],
     feedback = '',
+    evidence = [],
+    criteriaChecks = [],
     blockedReason = null,
     autoContinueTask = '',
     newChat = false,
@@ -1146,14 +1177,24 @@ class AgentSwarmManager {
       ? missingCriteria.map((m) => String(m || '').trim()).filter(Boolean)
       : [];
     const cleanFeedback = String(feedback || '').trim();
+    const cleanEvidence = Array.isArray(evidence)
+      ? evidence.map((e) => String(e || '').trim()).filter(Boolean)
+      : [];
+    const cleanChecks = Array.isArray(criteriaChecks) ? criteriaChecks.filter(Boolean) : [];
     const now = new Date().toISOString();
 
     if (normVerdict === 'PASS') {
+      const assigned = String(goal.assignedAgent || '').toLowerCase();
+      const isSoloGoal =
+        this.agents.size === 0 &&
+        (!assigned || ['master', 'host', 'coordinator', 'solo'].includes(assigned));
       const strictAudit = auditGoalPassEvidence({
         goal,
-        score: score === null || score === undefined ? null : Number(score),
         missingCriteria: cleanMissing,
         feedback: cleanFeedback,
+        evidence: cleanEvidence,
+        criteriaChecks: cleanChecks,
+        requireSoloReview: isSoloGoal,
       });
       if (!strictAudit.ok) {
         this.postBoardMessage({
@@ -2074,16 +2115,16 @@ class AgentSwarmManager {
   }
 
   async _tickSoloHostGoal() {
+    // When sub-agents are active, do NOT self-review Solo Host — wait for sub-agent reports instead.
+    if (this.agents.size > 0) return { acted: false, reason: 'subagents_active' };
+
     const masterTabId = this._resolveMasterTabId();
     if (!masterTabId) return { acted: false, reason: 'no_master' };
 
     const openGoals = [...this.goals.values()].filter((g) => {
       if (!g || ['passed', 'blocked', 'failed'].includes(g.phase)) return false;
       const assigned = String(g.assignedAgent || '').toLowerCase();
-      const isSoloTarget =
-        ['master', 'host', 'coordinator', 'solo'].includes(assigned) ||
-        (!assigned && this.agents.size === 0);
-      return isSoloTarget;
+      return !assigned || ['master', 'host', 'coordinator', 'solo'].includes(assigned);
     });
     if (!openGoals.length) return { acted: false, reason: 'no_solo_goal' };
 
@@ -2155,6 +2196,7 @@ class AgentSwarmManager {
 
     goal._lastSoloAuditFingerprint = fingerprint;
     goal._lastSoloRetryAt = null;
+    goal._soloReviewPromptSent = true;
     goal._soloNudgeRounds = nextRound;
     goal.updatedAt = new Date().toISOString();
     this._saveGoalsToDisk();
