@@ -2112,14 +2112,22 @@ class AgentSwarmManager {
     if (goal._lastSoloAuditFingerprint === fingerprint) {
       return { acted: false, reason: 'already_audited' };
     }
-    goal._lastSoloAuditFingerprint = fingerprint;
+    if (goal._lastSoloRetryAt && Date.now() - goal._lastSoloRetryAt < 5000) {
+      return { acted: false, reason: 'retry_backoff' };
+    }
 
     const audit = auditSoloHostResponse(lastText, goal);
-    if (audit.ok) return { acted: false, reason: 'audit_ok' };
+    if (audit.ok) {
+      goal._lastSoloAuditFingerprint = fingerprint;
+      goal._lastSoloRetryAt = null;
+      return { acted: false, reason: 'audit_ok' };
+    }
 
     const used = Number(goal._soloNudgeRounds || 0);
     const maxR = Math.max(1, Number(goal.maxRounds) || 5);
     if (used >= maxR) {
+      goal._lastSoloAuditFingerprint = fingerprint;
+      goal._lastSoloRetryAt = null;
       goal.phase = 'blocked';
       goal.blockedReason = `Solo Host reached max strict-audit rounds (${maxR}): ${audit.reasons.join(' | ')}`;
       goal.revision += 1;
@@ -2136,11 +2144,20 @@ class AgentSwarmManager {
       return { acted: true, action: 'blocked', goalId: goal.id };
     }
 
-    goal._soloNudgeRounds = used + 1;
+    const nextRound = used + 1;
+    const prompt = buildSoloHostStrictAuditPrompt(goal, audit.reasons, nextRound, maxR);
+    const sent = await this._sendWakeToMasterTab(masterTabId, prompt);
+    if (!sent) {
+      // Do NOT lock fingerprint or burn a round if sending failed (cooldown, busy, draft, transient DOM error) — retry on next tick after backoff
+      goal._lastSoloRetryAt = Date.now();
+      return { acted: false, action: 'retry_later', sent: false, round: used, goalId: goal.id, reasons: audit.reasons };
+    }
+
+    goal._lastSoloAuditFingerprint = fingerprint;
+    goal._lastSoloRetryAt = null;
+    goal._soloNudgeRounds = nextRound;
     goal.updatedAt = new Date().toISOString();
     this._saveGoalsToDisk();
-    const prompt = buildSoloHostStrictAuditPrompt(goal, audit.reasons, goal._soloNudgeRounds, maxR);
-    const sent = await this._sendWakeToMasterTab(masterTabId, prompt);
     this.postBoardMessage({
       from: 'coordinator',
       to: 'master',

@@ -806,6 +806,20 @@ class EmbeddedMcpServer {
         res.end(JSON.stringify({ error: 'Not found' }));
       });
 
+      // Prevent Node's default 5s keepAliveTimeout from racing ngrok/reverse-proxy pooled connections (causes 502 Bad Gateway)
+      server.keepAliveTimeout = 65000;
+      server.headersTimeout = 70000;
+      server.requestTimeout = 120000;
+      server.on('clientError', (_err, socket) => {
+        try {
+          if (socket && socket.writable && !socket.destroyed) {
+            socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+          }
+        } catch {
+          /* ignore closed socket */
+        }
+      });
+
       const tryListen = (candidatePort, attemptsLeft) => {
         const onError = (err) => {
           if (err && err.code === 'EADDRINUSE' && attemptsLeft > 0) {
