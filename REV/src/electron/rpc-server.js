@@ -107,7 +107,7 @@ class RpcServer {
       case 'inspect_page':
         return await tm.inspectPage(p);
       case 'evaluate':
-        return await tm.evaluate(p.expression, p.tabId);
+        return await tm.evaluate(p.expression, p.tabId, p.timeoutMs);
 
       // Element interaction
       case 'click':

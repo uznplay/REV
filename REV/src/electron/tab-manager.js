@@ -7,6 +7,10 @@ const { matchesAny } = require('../shared/url-match');
 const NEW_TAB_URL = pathToFileURL(path.join(__dirname, 'ui', 'newtab.html')).href;
 const MAX_LOG_ENTRIES = 300;
 const MAX_NETWORK_ENTRIES = 300;
+const MAX_RESPONSE_BODY_CACHE_ENTRIES = 80;
+const MAX_RESPONSE_BODY_CHARS = 256 * 1024;
+const DEFAULT_EVALUATE_TIMEOUT_MS = 25000;
+const MAX_EVALUATE_TIMEOUT_MS = 50000;
 
 function safeLog(level, ...args) {
   const method = level === 'warn' || level === 'error' ? level : 'log';
@@ -242,6 +246,7 @@ class TabManager {
       consoleLogs: [],
       networkRequests: [],
       networkMap: new Map(),
+      responseBodyCache: new Map(),
       debuggerAttached: false,
     };
 
@@ -469,7 +474,10 @@ class TabManager {
           tab.networkRequests.push(entry);
           if (tab.networkRequests.length > MAX_NETWORK_ENTRIES) {
             const removed = tab.networkRequests.shift();
-            if (removed) tab.networkMap.delete(removed.requestId);
+            if (removed) {
+              tab.networkMap.delete(removed.requestId);
+              tab.responseBodyCache?.delete(removed.requestId);
+            }
           }
         } else if (method === 'Network.responseReceived') {
           const entry = tab.networkMap.get(params.requestId);
@@ -478,6 +486,41 @@ class TabManager {
             entry.statusText = params.response.statusText;
             entry.mimeType = params.response.mimeType;
             entry.responseHeaders = params.response.headers;
+          }
+        } else if (method === 'Network.loadingFinished') {
+          const entry = tab.networkMap.get(params.requestId);
+          if (entry && !entry.failed && tab.responseBodyCache) {
+            const rt = entry.resourceType || '';
+            const mime = entry.mimeType || '';
+            const isTextLike =
+              rt === 'XHR' ||
+              rt === 'Fetch' ||
+              rt === 'Document' ||
+              /(json|text|xml|javascript|html|css|urlencoded)/i.test(mime);
+            if (isTextLike && wc.debugger.isAttached()) {
+              const reqId = params.requestId;
+              wc.debugger
+                .sendCommand('Network.getResponseBody', { requestId: reqId })
+                .then((res) => {
+                  if (!res || typeof res.body !== 'string') return;
+                  if (res.body.length > MAX_RESPONSE_BODY_CHARS) return;
+                  if (!tab.responseBodyCache) return;
+                  tab.responseBodyCache.set(reqId, {
+                    body: res.body,
+                    base64Encoded: Boolean(res.base64Encoded),
+                    url: entry.url,
+                    status: entry.status,
+                    mimeType: entry.mimeType,
+                    cachedAt: Date.now(),
+                  });
+                  while (tab.responseBodyCache.size > MAX_RESPONSE_BODY_CACHE_ENTRIES) {
+                    const oldestKey = tab.responseBodyCache.keys().next().value;
+                    if (oldestKey === undefined) break;
+                    tab.responseBodyCache.delete(oldestKey);
+                  }
+                })
+                .catch(() => {});
+            }
           }
         } else if (method === 'Network.loadingFailed') {
           const entry = tab.networkMap.get(params.requestId);
@@ -675,10 +718,32 @@ class TabManager {
     return { tabId: tab.id, devToolsOpened: tab.webContents.isDevToolsOpened() };
   }
 
-  async evaluate(expression, tabId) {
+  async evaluate(expression, tabId, timeoutMs = DEFAULT_EVALUATE_TIMEOUT_MS) {
     const tab = this.getTab(tabId);
     const wrapped = `(async () => { ${expression} })()`;
-    return await tab.webContents.executeJavaScript(wrapped, true);
+    const parsed = Number(timeoutMs);
+    const effectiveTimeout =
+      Number.isFinite(parsed) && parsed > 0
+        ? Math.min(Math.max(Math.round(parsed), 1000), MAX_EVALUATE_TIMEOUT_MS)
+        : DEFAULT_EVALUATE_TIMEOUT_MS;
+
+    let timer = null;
+    try {
+      return await Promise.race([
+        tab.webContents.executeJavaScript(wrapped, true),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            reject(
+              new Error(
+                `browser_evaluate timed out after ${effectiveTimeout}ms before hitting the 60s MCP deadline (the page script or an awaited fetch/promise did not settle). Wrap fetch() calls with AbortController timeout or split work into smaller steps.`
+              )
+            );
+          }, effectiveTimeout);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   async screenshot({ tabId, selector, format = 'png' } = {}) {
@@ -931,7 +996,60 @@ class TabManager {
     if (!tab.webContents.debugger.isAttached()) {
       this._attachDebugger(tab);
     }
-    return await tab.webContents.debugger.sendCommand('Network.getResponseBody', { requestId });
+    const entry = tab.networkMap?.get(requestId);
+    try {
+      const res = await tab.webContents.debugger.sendCommand('Network.getResponseBody', { requestId });
+      if (res && typeof res.body === 'string' && res.body.length <= MAX_RESPONSE_BODY_CHARS && tab.responseBodyCache) {
+        tab.responseBodyCache.set(requestId, {
+          body: res.body,
+          base64Encoded: Boolean(res.base64Encoded),
+          url: entry?.url || null,
+          status: entry?.status ?? null,
+          mimeType: entry?.mimeType || null,
+          cachedAt: Date.now(),
+        });
+        while (tab.responseBodyCache.size > MAX_RESPONSE_BODY_CACHE_ENTRIES) {
+          const oldestKey = tab.responseBodyCache.keys().next().value;
+          if (oldestKey === undefined) break;
+          tab.responseBodyCache.delete(oldestKey);
+        }
+      }
+      return res;
+    } catch (err) {
+      const cached = tab.responseBodyCache?.get(requestId);
+      if (cached) {
+        return {
+          body: cached.body,
+          base64Encoded: Boolean(cached.base64Encoded),
+          cached: true,
+          url: cached.url,
+          status: cached.status,
+          mimeType: cached.mimeType,
+        };
+      }
+      const rawMsg = err?.message || String(err);
+      if (!entry) {
+        throw new Error(
+          `Response body unavailable for requestId="${requestId}" (${rawMsg}). This requestId is not in ${tab.id}'s active network buffer (it may belong to another tab, be evicted past ${MAX_NETWORK_ENTRIES} requests, or the page navigated/reloaded). Re-run browser_network_requests to get a current requestId.`
+        );
+      }
+      if (entry.failed) {
+        throw new Error(
+          `No response body for failed request ${entry.method || ''} ${entry.url} (requestId="${requestId}", error="${entry.errorText || 'unknown'}"). CDP: ${rawMsg}`
+        );
+      }
+      const reason =
+        entry.method === 'OPTIONS'
+          ? 'CORS preflight requests do not carry a response body.'
+          : entry.status >= 300 && entry.status < 400
+            ? 'Redirect responses typically have no retained body.'
+            : entry.status === 204 || entry.status === 304
+              ? `HTTP ${entry.status} responses do not have a body.`
+              : 'Chrome already evicted the response buffer (common after navigation, streaming, or large/binary responses).';
+      throw new Error(
+        `Response body unavailable for ${entry.method || ''} ${entry.url} (status=${entry.status ?? 'pending'}, mime=${entry.mimeType || 'unknown'}, requestId="${requestId}"): ${reason} CDP: ${rawMsg}`
+      );
+    }
   }
 
   async cdpSend({ method, params = {}, tabId }) {

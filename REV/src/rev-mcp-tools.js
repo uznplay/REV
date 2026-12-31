@@ -197,6 +197,7 @@ function registerRevBrowserTools(
     {
       expression: z.string().describe('JavaScript body to execute inside an async IIFE, e.g. "return document.title;"'),
       tabId: z.string().optional(),
+      timeoutMs: z.number().optional().describe('Timeout in ms before failing fast (default: 25000, max: 50000) to avoid 60s MCP DEADLINE_EXCEEDED'),
     },
     async (params) => {
       const result = await invokeBackend('evaluate', params);
@@ -434,7 +435,7 @@ function registerRevBrowserTools(
 
   addTool(
     'browser_network_response_body',
-    'Get the response body of a captured network request by requestId',
+    'Get the response body of a captured network request by requestId (falls back to cached text/JSON/XHR/Fetch body if Chrome evicted it)',
     {
       requestId: z.string().describe('requestId from browser_network_requests'),
       tabId: z.string().optional(),
