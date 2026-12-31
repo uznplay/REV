@@ -638,6 +638,75 @@ function safeLog(level, ...args) {
   }
 }
 
+const SHORTCUT_RED_FLAG_RE =
+  /(\bTODO\b|\bFIXME\b|placeholder|chưa\s*test|chưa\s*kiểm\s*tra|chưa\s*chạy\s*test|tạm\s*thời|khung\s*cơ\s*bản|\bskeleton\b|tự\s*làm\s*tiếp|bạn\s*tự\s*(?:làm|thêm|chỉnh|cài)|ví\s*dụ\s*minh\s*họa|mô\s*phỏng|left\s+as\s+an\s+exercise|omitted\s+for\s+brevity|hết\s*lượt|hết\s*tool|tool\s*limit|max\s*tool|giới\s*hạn\s*tool)/i;
+const CONCRETE_EVIDENCE_RE =
+  /(\bPASS\b|\bOK\b|exit\s*(?:code\s*)?0|HTTP\s*200|bytes=|syntax\s*ok|node\s*--check|verified|đã\s*kiểm\s*tra|đã\s*test|đã\s*chạy|diff|\.\w{1,5}:\d+)/i;
+
+function auditGoalPassEvidence({ goal, score = null, missingCriteria = [], feedback = '' } = {}) {
+  const reasons = [];
+  const cleanMissing = Array.isArray(missingCriteria)
+    ? missingCriteria.map((m) => String(m || '').trim()).filter(Boolean)
+    : [];
+  const cleanFeedback = String(feedback || '').trim();
+  const hasEvidenceList = Array.isArray(goal?.evidence) && goal.evidence.length > 0;
+
+  if (cleanMissing.length > 0) {
+    reasons.push(`Vẫn còn tiêu chí thiếu (${cleanMissing.length}): ${cleanMissing.join('; ')}`);
+  }
+  if (score !== null && score !== undefined && Number.isFinite(Number(score)) && Number(score) < 85) {
+    reasons.push(`Điểm kiểm duyệt quá thấp (${score}/100, yêu cầu >= 85 mới được PASS).`);
+  }
+  const flagMatch = cleanFeedback.match(SHORTCUT_RED_FLAG_RE);
+  if (flagMatch) {
+    reasons.push(`Phát hiện dấu hiệu làm chống chế/chưa hoàn thiện: "${flagMatch[0]}".`);
+  }
+  if (!hasEvidenceList && !CONCRETE_EVIDENCE_RE.test(cleanFeedback) && cleanFeedback.length < 30) {
+    reasons.push('Thiếu bằng chứng kiểm chứng thực tế (ví dụ: output test, exit 0, HTTP 200, diff, file đã sửa).');
+  }
+  return { ok: reasons.length === 0, reasons };
+}
+
+function auditSoloHostResponse(text = '', goal = null) {
+  const raw = String(text || '').trim();
+  const reasons = [];
+  if (!raw || raw.length < 25) {
+    reasons.push('Phản hồi quá ngắn hoặc rỗng — chưa đủ bằng chứng hoàn thành.');
+  }
+  const flagMatch = raw.match(SHORTCUT_RED_FLAG_RE);
+  if (flagMatch) {
+    reasons.push(`Phát hiện làm chống chế / bỏ dở: "${flagMatch[0]}".`);
+  }
+  const hasEv = (Array.isArray(goal?.evidence) && goal.evidence.length > 0) || CONCRETE_EVIDENCE_RE.test(raw);
+  if (!hasEv) {
+    reasons.push('Chưa có bằng chứng thực thi/kiểm thử cụ thể (test, exit 0, HTTP 200, diff, kết quả file).');
+  }
+  if (goal && goal.phase !== 'passed' && goal.grade?.verdict !== 'PASS') {
+    reasons.push(`Goal "${goal.id}" chưa được chấm PASS bằng MCP goal_grade.`);
+  }
+  return { ok: reasons.length === 0, reasons };
+}
+
+function buildSoloHostStrictAuditPrompt(goal, reasons, round, maxRounds) {
+  const criteria = Array.isArray(goal?.acceptanceCriteria) && goal.acceptanceCriteria.length
+    ? goal.acceptanceCriteria.map((c, i) => `${i + 1}. ${c}`).join('\n')
+    : '- Hoàn thành trọn vẹn mục tiêu và có bằng chứng kiểm chứng thực tế.';
+  const reasonLines = (reasons || []).map((r, i) => `- ${r}`).join('\n');
+  return [
+    `[KIỂM DUYỆT NGHIÊM NGẶT — SOLO HOST Vòng ${round}/${maxRounds}] Goal ID: ${goal.id}`,
+    `Mục tiêu: ${goal.objective}`,
+    `Tiêu chí nghiệm thu:\n${criteria}`,
+    '',
+    `LÝ DO CHƯA ĐẠT:\n${reasonLines}`,
+    '',
+    'YÊU CẦU BẮT BUỘC:',
+    '1. KHÔNG ĐƯỢC làm chống chế, viết khung cơ bản, TODO/placeholder, hay kết thúc sớm khi hết lượt tool call trước.',
+    '2. Tiếp tục gọi @Rev Unified MCP để làm nốt toàn bộ phần còn thiếu và chạy kiểm chứng thật (syntax, test, HTTP, diff, output thực tế).',
+    `3. CHỈ khi hoàn thiện 100% và đủ bằng chứng thật mới gọi goal_grade({ goal_id: "${goal.id}", expected_revision: ${goal.revision}, verdict: "PASS", score: >=85, feedback: "<bằng chứng cụ thể>" }).`,
+    `4. Nếu bị chặn bởi lỗi kỹ thuật không thể tự vượt qua, gọi goal_grade({ goal_id: "${goal.id}", expected_revision: ${goal.revision}, verdict: "BLOCKED", blocked_reason: "<nguyên nhân gốc cụ thể>" }).`,
+  ].join('\n');
+}
+
 class AgentSwarmManager {
   constructor(tabManager, { omniRouteManager } = {}) {
     this.tabManager = tabManager;
@@ -1090,6 +1159,25 @@ class AgentSwarmManager {
     let continuation = null;
 
     if (normVerdict === 'PASS') {
+      const strictAudit = auditGoalPassEvidence({
+        goal,
+        score: score === null || score === undefined ? null : Number(score),
+        missingCriteria: cleanMissing,
+        feedback: cleanFeedback,
+      });
+      if (!strictAudit.ok) {
+        this.postBoardMessage({
+          from: goal.assignedAgent || 'host',
+          to: 'coordinator',
+          taskId: goal.id,
+          type: 'goal_pass_rejected',
+          status: 'retrying',
+          text: `Strict PASS gate rejected ${goal.id}: ${strictAudit.reasons.join(' | ')}`,
+        });
+        throw new Error(
+          `REJECTED (strict PASS gate): Không được chấm PASS khi chưa đạt chuẩn khắt khe:\n- ${strictAudit.reasons.join('\n- ')}\nHãy hoàn thiện nốt, chạy kiểm chứng thật rồi mới chấm PASS (hoặc BLOCKED kèm lỗi gốc).`
+        );
+      }
       goal.phase = 'passed';
       goal.blockedReason = null;
       goal.revision += 1;
@@ -1982,6 +2070,85 @@ class AgentSwarmManager {
     }
   }
 
+  async _tickSoloHostGoal() {
+    const masterTabId = this._resolveMasterTabId();
+    if (!masterTabId) return { acted: false, reason: 'no_master' };
+
+    const openGoals = [...this.goals.values()].filter((g) => {
+      if (!g || ['passed', 'blocked', 'failed'].includes(g.phase)) return false;
+      const assigned = String(g.assignedAgent || '').toLowerCase();
+      const isSoloTarget =
+        ['master', 'host', 'coordinator', 'solo'].includes(assigned) ||
+        (!assigned && this.agents.size === 0);
+      return isSoloTarget;
+    });
+    if (!openGoals.length) return { acted: false, reason: 'no_solo_goal' };
+
+    const busyMaster = await this._isTabBusyOrTyping(masterTabId);
+    if (busyMaster) return { acted: false, reason: 'master_busy' };
+
+    const goal = openGoals[openGoals.length - 1];
+    const providerCfg = getProvider(this._getTabProvider(masterTabId));
+    const snap = await this.tabManager.evaluate(
+      `
+      ${responseJs(providerCfg)}
+      const responses = __revResponses();
+      return {
+        count: responses.length,
+        lastText: responses.length ? __revExtract(responses[responses.length - 1]) : '',
+      };
+      `,
+      masterTabId
+    ).catch(() => null);
+
+    if (!snap || !snap.count || !String(snap.lastText || '').trim()) {
+      return { acted: false, reason: 'no_response' };
+    }
+    const lastText = String(snap.lastText).trim();
+    const fingerprint = `${snap.count}:${lastText.length}:${lastText.slice(-160)}`;
+    if (goal._lastSoloAuditFingerprint === fingerprint) {
+      return { acted: false, reason: 'already_audited' };
+    }
+    goal._lastSoloAuditFingerprint = fingerprint;
+
+    const audit = auditSoloHostResponse(lastText, goal);
+    if (audit.ok) return { acted: false, reason: 'audit_ok' };
+
+    const used = Number(goal._soloNudgeRounds || 0);
+    const maxR = Math.max(1, Number(goal.maxRounds) || 5);
+    if (used >= maxR) {
+      goal.phase = 'blocked';
+      goal.blockedReason = `Solo Host reached max strict-audit rounds (${maxR}): ${audit.reasons.join(' | ')}`;
+      goal.revision += 1;
+      goal.updatedAt = new Date().toISOString();
+      this._saveGoalsToDisk();
+      this.postBoardMessage({
+        from: 'coordinator',
+        to: 'user',
+        taskId: goal.id,
+        type: 'solo_audit_blocked',
+        status: 'blocked',
+        text: goal.blockedReason,
+      });
+      return { acted: true, action: 'blocked', goalId: goal.id };
+    }
+
+    goal._soloNudgeRounds = used + 1;
+    goal.updatedAt = new Date().toISOString();
+    this._saveGoalsToDisk();
+    const prompt = buildSoloHostStrictAuditPrompt(goal, audit.reasons, goal._soloNudgeRounds, maxR);
+    const sent = await this._sendWakeToMasterTab(masterTabId, prompt);
+    this.postBoardMessage({
+      from: 'coordinator',
+      to: 'master',
+      taskId: goal.id,
+      type: 'solo_audit_reject',
+      status: 'retrying',
+      text: `Strict audit round ${goal._soloNudgeRounds}/${maxR} (sent=${sent}): ${audit.reasons.join(' | ')}`,
+    });
+    return { acted: true, action: 'nudged', sent, round: goal._soloNudgeRounds, goalId: goal.id, reasons: audit.reasons };
+  }
+
   async _watcherTick() {
     if (this._ticking) return;
     this._ticking = true;
@@ -2005,6 +2172,9 @@ class AgentSwarmManager {
 
       // 1b. Immediately sync active swarm tasks with finalized MCP goals (PASS / BLOCKED)
       await this._syncActiveSwarmTasksWithGoals({ autoDispatch: true });
+
+      // 1c. Strict Solo Host Goal Enforcer (anti-shortcut, anti-fake-done, auto-continue across tool-call limits)
+      await this._tickSoloHostGoal();
 
       if (!this.loopConfig.enabled) return;
 
