@@ -81,7 +81,25 @@ function readSavedNgrokToken() {
       if (t) return t;
     }
   } catch {}
-  return workspace.tunnelConfig().ngrokAuthtoken || '';
+  const cfgTok = workspace.tunnelConfig().ngrokAuthtoken || '';
+  if (cfgTok) return cfgTok;
+  // Auto-detect existing ngrok authtoken already configured on this machine
+  const home = process.env.USERPROFILE || process.env.HOME || '';
+  const localApp = process.env.LOCALAPPDATA || '';
+  const ymlCandidates = [
+    path.join(localApp, 'ngrok', 'ngrok.yml'),
+    path.join(home, '.config', 'ngrok', 'ngrok.yml'),
+    path.join(home, '.ngrok2', 'ngrok.yml'),
+  ];
+  for (const yml of ymlCandidates) {
+    try {
+      if (!yml || !fs.existsSync(yml)) continue;
+      const raw = fs.readFileSync(yml, 'utf8');
+      const m = raw.match(/^\s*authtoken\s*:\s*["']?([^"'\s#]+)["']?/im);
+      if (m && m[1]) return m[1].trim();
+    } catch {}
+  }
+  return '';
 }
 
 async function getNgrokStatus() {

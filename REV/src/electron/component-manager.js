@@ -88,18 +88,27 @@ const installState = {
 function resolveNgrokBin() {
   const exeName = process.platform === 'win32' ? 'ngrok.exe' : 'ngrok';
   const localApp = process.env.LOCALAPPDATA || '';
+  const home = process.env.USERPROFILE || process.env.HOME || '';
+  const pathDirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean);
   const candidates = [
     path.join(workspace.paths.componentsDir, 'ngrok', exeName),
     ...(process.platform === 'win32'
       ? [
           path.join(localApp, 'Microsoft', 'WinGet', 'Packages', 'Ngrok.Ngrok_Microsoft.Winget.Source_8wekyb3d8bbwe', 'ngrok.exe'),
           path.join(localApp, 'Microsoft', 'WinGet', 'Links', 'ngrok.exe'),
+          path.join(localApp, 'ngrok', 'ngrok.exe'),
+          'C:\\ProgramData\\chocolatey\\bin\\ngrok.exe',
+          path.join(home, 'scoop', 'shims', 'ngrok.exe'),
         ]
       : []),
+    ...pathDirs.map((d) => path.join(d, exeName)),
     path.join(workspace.paths.root, 'REV', 'tools', exeName),
+    path.join(workspace.paths.root, 'tools', exeName),
   ];
   for (const c of candidates) {
-    if (c && fs.existsSync(c)) return c;
+    try {
+      if (c && fs.existsSync(c)) return c;
+    } catch {}
   }
   return null;
 }
@@ -192,45 +201,76 @@ async function installOneComponent(comp) {
   });
 
   const startedAt = Date.now();
+  const downloadWithCurl = () =>
+    new Promise((resolve, reject) => {
+      execFile(
+        'curl.exe',
+        ['-fL', '--retry', '2', '--connect-timeout', '15', '-A', 'REV-Browser/ComponentInstaller', '-o', zipPath, comp.url],
+        { windowsHide: true, timeout: 300000 },
+        (err, _stdout, stderr) => {
+          if (err) return reject(new Error(String(stderr || err.message || 'curl failed').trim()));
+          if (!fs.existsSync(zipPath) || fs.statSync(zipPath).size === 0) {
+            return reject(new Error('Tệp tải về rỗng.'));
+          }
+          resolve();
+        }
+      );
+    });
+
   const ws = fs.createWriteStream(zipPath);
   try {
-    const res = await fetch(comp.url, {
-      headers: { 'User-Agent': 'REV-Browser/ComponentInstaller' },
-    });
-    if (!res.ok) {
-      throw new Error(`Không tải được ${comp.label} (HTTP ${res.status}). Hãy đảm bảo Release "${COMPONENTS_RELEASE_TAG}" đã upload ${comp.assetName}.`);
-    }
-    const totalBytes = Number(res.headers.get('content-length') || 0);
-    installState.totalMB = totalBytes > 0 ? Number((totalBytes / 1048576).toFixed(1)) : 0;
-
-    if (res.body && typeof res.body.getReader === 'function') {
-      const reader = res.body.getReader();
-      let downloadedBytes = 0;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value && value.byteLength) {
-          ws.write(Buffer.from(value));
-          downloadedBytes += value.byteLength;
-          installState.downloadedMB = Number((downloadedBytes / 1048576).toFixed(1));
-          const elapsed = Math.max(0.2, (Date.now() - startedAt) / 1000);
-          installState.speedMBps = Number((downloadedBytes / 1048576 / elapsed).toFixed(1));
-          installState.percent = totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : 0;
-        }
+    let usedCurl = false;
+    try {
+      const res = await fetch(comp.url, {
+        headers: { 'User-Agent': 'REV-Browser/ComponentInstaller' },
+      });
+      if (!res.ok) {
+        throw new Error(`Không tải được ${comp.label} (HTTP ${res.status}). Hãy đảm bảo Release "${COMPONENTS_RELEASE_TAG}" đã upload ${comp.assetName}.`);
       }
-    } else {
-      const buf = Buffer.from(await res.arrayBuffer());
-      ws.write(buf);
-      installState.downloadedMB = Number((buf.length / 1048576).toFixed(1));
-      installState.totalMB = installState.downloadedMB;
-      installState.percent = 100;
-    }
+      const totalBytes = Number(res.headers.get('content-length') || 0);
+      installState.totalMB = totalBytes > 0 ? Number((totalBytes / 1048576).toFixed(1)) : 0;
 
-    await new Promise((resolve, reject) => {
-      ws.on('finish', resolve);
-      ws.on('error', reject);
-      ws.end();
-    });
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        let downloadedBytes = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength) {
+            ws.write(Buffer.from(value));
+            downloadedBytes += value.byteLength;
+            installState.downloadedMB = Number((downloadedBytes / 1048576).toFixed(1));
+            const elapsed = Math.max(0.2, (Date.now() - startedAt) / 1000);
+            installState.speedMBps = Number((downloadedBytes / 1048576 / elapsed).toFixed(1));
+            installState.percent = totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : 0;
+          }
+        }
+      } else {
+        const buf = Buffer.from(await res.arrayBuffer());
+        ws.write(buf);
+        installState.downloadedMB = Number((buf.length / 1048576).toFixed(1));
+        installState.totalMB = installState.downloadedMB;
+        installState.percent = 100;
+      }
+
+      await new Promise((resolve, reject) => {
+        ws.on('finish', resolve);
+        ws.on('error', reject);
+        ws.end();
+      });
+    } catch (fetchErr) {
+      try { ws.destroy(); } catch {}
+      // Fallback to OS curl.exe when Electron/Node fetch() fails due to TLS/IPv6/proxy quirks
+      if (process.platform === 'win32' && !/HTTP \d{3}/.test(String(fetchErr?.message || ''))) {
+        usedCurl = true;
+        await downloadWithCurl();
+        const sz = fs.statSync(zipPath).size;
+        installState.downloadedMB = Number((sz / 1048576).toFixed(1));
+        installState.totalMB = installState.downloadedMB;
+      } else {
+        throw fetchErr;
+      }
+    }
 
     installState.phase = 'extracting';
     installState.percent = 100;
